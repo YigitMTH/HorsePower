@@ -39,3 +39,15 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# IDE
+.idea/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Local database dumps
+*.db
+*.sqlite
