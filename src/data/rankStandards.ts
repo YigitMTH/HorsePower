@@ -6,7 +6,7 @@ export const RANK_TIERS: RankTier[] = [
     { id: 'mustang', level: 3, name: 'Mustang', color: '#67C5AF' },
     { id: 'destrier', level: 4, name: 'Destrier', color: '#A78BFA' },
     { id: 'clydesdale', level: 5, name: 'Clydesdale', color: '#F59E0B' },
-    { id: 'pegasus', level: 6, name: 'Pegasus', color: '#F43F5E' },
+    { id: 'bucephalus', level: 6, name: 'Bucephalus', color: '#F43F5E' },
     { id: 'sleipnir', level: 7, name: 'Sleipnir', color: '#EAB308' },
 ];
 
@@ -28,7 +28,7 @@ export const DEFAULT_EXERCISES: SeedExercise[] = [
 /**
  * Bodyweight ratio thresholds per exercise (Estimated 1RM / Bodyweight).
  * Order strictly matches RANK_TIERS:
- * [Foal, Colt, Mustang, Destrier, Clydesdale, Pegasus, Sleipnir]
+ * [Foal, Colt, Mustang, Destrier, Clydesdale, Bucephalus, Sleipnir]
  */
 export const EXERCISE_STANDARDS: Record<string, ExerciseStandard> = {
     'bench-press': {

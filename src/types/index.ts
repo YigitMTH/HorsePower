@@ -7,7 +7,7 @@ export type RankTierId =
     | 'mustang'
     | 'destrier'
     | 'clydesdale'
-    | 'pegasus'
+    | 'bucephalus'
     | 'sleipnir';
 
 export type MuscleGroup =
