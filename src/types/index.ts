@@ -78,7 +78,7 @@ export interface Exercise {
 export interface WorkoutSet {
     id: number;
     exerciseId: number;
-    /** Logged weight (barbell/machine total, single dumbbell weight, or added weight for bodyweight_plus) */
+    /** Logged weight (barbell/machine total, single dumbbell weight, or added/assisted weight for bodyweight_plus) */
     weightKg: number;
     reps: number;
     /** Snapshot of user's bodyweight when this set was logged */
@@ -93,11 +93,11 @@ export interface RankResult {
     nextTier: RankTier | null;
     estimated1RmKg: number;
     bodyweightRatio: number;
-    /** Continuous tier score clamped to [1.0, 7.0] for fair slot comparison & averaging */
+    /** Continuous tier score clamped to [1.0, 7.25] for fair slot comparison & averaging */
     continuousScore: number;
     /** 0 to 1 progress toward the next tier (1 if max tier reached) */
     progressToNext: number;
-    /** Remaining 1RM kg needed for next tier (0 if max tier reached) */
+    /** Remaining 1RM kg needed for next tier at current bodyweight (0 if max tier reached) */
     kgToNextTier: number;
 }
 
@@ -116,6 +116,8 @@ export interface OverallRankResult {
     uncappedRank: RankTier;
     /** True if effectiveRank is currently held back by missing movement patterns */
     isCapped: boolean;
+    /** Next tier ceiling unlocked once slotsNeededToUnlock patterns are added (null if uncapped) */
+    nextCapTier: RankTier | null;
     /** Next tier above effectiveRank (null if Sleipnir) */
     nextTier: RankTier | null;
     /** 0 to 1 progress toward nextTier */
@@ -126,7 +128,7 @@ export interface OverallRankResult {
     totalSlotsCount: number;
     /** Highest tier level unlocked at current filledSlotsCount */
     maxAllowedLevel: number;
-    /** Extra distinct patterns required to lift the current cap (0 if uncapped) */
+    /** Extra distinct patterns required to unlock nextCapTier (0 if uncapped) */
     slotsNeededToUnlock: number;
     /** Best ranked exercise representing each filled slot */
     slotBreakdown: SlotRankSummary[];

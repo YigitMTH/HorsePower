@@ -1,6 +1,7 @@
 import {
     ALL_RANK_SLOTS,
     EXERCISE_STANDARDS,
+    FALLBACK_BODYWEIGHT_STANDARD,
     FALLBACK_STANDARD,
     MAX_EPLEY_RANK_REPS,
     MAX_SLOT_SCORE,
@@ -37,7 +38,7 @@ function isOnOrAfter(isoDate: string, sinceDate: string): boolean {
  * Converts logged input weight into effective total load based on equipment type.
  * - barbell / machine: logged total weight
  * - dumbbell_single: per-hand weight * 2
- * - bodyweight_plus: user bodyweight + added weight (0 or negative for assisted)
+ * - bodyweight_plus: user bodyweight + added weight (0 for strict BW, negative for assisted)
  */
 export function calculateEffectiveLoadKg(
     loggedWeightKg: number,
@@ -90,22 +91,37 @@ export function calculateSet1RM(
     return calculateEpley1RM(effectiveLoad, reps);
 }
 
-export function getExerciseStandard(exerciseSlug: string): ExerciseStandard {
-    return EXERCISE_STANDARDS[exerciseSlug] ?? FALLBACK_STANDARD;
+export function getExerciseStandard(
+    exerciseSlug: string,
+    loadType?: LoadType,
+): ExerciseStandard {
+    if (EXERCISE_STANDARDS[exerciseSlug]) {
+        return EXERCISE_STANDARDS[exerciseSlug];
+    }
+    if (loadType === 'bodyweight_plus') {
+        return FALLBACK_BODYWEIGHT_STANDARD;
+    }
+    return FALLBACK_STANDARD;
 }
 
 interface CalculateRankFrom1RMParams {
     exerciseSlug: string;
     estimated1RmKg: number;
+    /** Bodyweight used to evaluate the lift ratio (historical snapshot) */
     bodyweightKg: number;
+    /** Optional current user bodyweight for realistic kgToNextTier targeting */
+    targetBodyweightKg?: number;
     gender: Gender;
+    loadType?: LoadType;
 }
 
 export function calculateRankFrom1RM({
                                          exerciseSlug,
                                          estimated1RmKg,
                                          bodyweightKg,
+                                         targetBodyweightKg,
                                          gender,
+                                         loadType,
                                      }: CalculateRankFrom1RMParams): RankResult {
     const safe1Rm = Math.max(0, roundTo(estimated1RmKg, 1));
 
@@ -122,7 +138,7 @@ export function calculateRankFrom1RM({
         };
     }
 
-    const standard = getExerciseStandard(exerciseSlug);
+    const standard = getExerciseStandard(exerciseSlug, loadType);
     const thresholds = standard[gender];
     const ratio = safe1Rm / bodyweightKg;
 
@@ -141,9 +157,21 @@ export function calculateRankFrom1RM({
 
     let progressToNext = 1;
     let kgToNextTier = 0;
-    let continuousScore = MAX_SLOT_SCORE;
+    let continuousScore = tier.level;
 
-    if (!isMaxTier) {
+    if (isMaxTier) {
+        // Controlled headroom above Sleipnir floor (7.0 -> MAX_SLOT_SCORE)
+        const prevMinRatio = thresholds[tierIndex - 1];
+        const maxMinRatio = thresholds[tierIndex];
+        const prevSpan = maxMinRatio - prevMinRatio;
+        const headroom =
+            prevSpan > 0 ? Math.max(0, (ratio - maxMinRatio) / prevSpan) : 0;
+
+        continuousScore = Math.min(
+            MAX_SLOT_SCORE,
+            roundTo(tier.level + headroom, 3),
+        );
+    } else {
         const currentMinRatio = thresholds[tierIndex];
         const nextMinRatio = thresholds[tierIndex + 1];
         const span = nextMinRatio - currentMinRatio;
@@ -157,7 +185,11 @@ export function calculateRankFrom1RM({
             roundTo(tier.level + clampedProgress, 3),
         );
 
-        const nextTarget1RmKg = nextMinRatio * bodyweightKg;
+        const effectiveTargetBw =
+            targetBodyweightKg && targetBodyweightKg > 0
+                ? targetBodyweightKg
+                : bodyweightKg;
+        const nextTarget1RmKg = nextMinRatio * effectiveTargetBw;
         kgToNextTier = Math.max(0, roundTo(nextTarget1RmKg - safe1Rm, 1));
     }
 
@@ -178,6 +210,7 @@ interface CalculateRankFromSetParams {
     reps: number;
     loadType: LoadType;
     bodyweightKg: number;
+    targetBodyweightKg?: number;
     gender: Gender;
 }
 
@@ -187,6 +220,7 @@ export function calculateRankFromSet({
                                          reps,
                                          loadType,
                                          bodyweightKg,
+                                         targetBodyweightKg,
                                          gender,
                                      }: CalculateRankFromSetParams): RankResult {
     const estimated1RmKg = calculateSet1RM(weightKg, reps, loadType, bodyweightKg);
@@ -194,19 +228,22 @@ export function calculateRankFromSet({
         exerciseSlug,
         estimated1RmKg,
         bodyweightKg,
+        targetBodyweightKg,
         gender,
+        loadType,
     });
 }
 
 /**
  * Finds the best rank achieved for a single exercise across its logged sets,
- * evaluating each set against the bodyweight snapshot recorded at the time.
+ * evaluating each set against its historical bodyweight snapshot while targeting
+ * kgToNextTier against the user's current bodyweight.
  */
 export function calculateBestRankForExercise(
     exercise: Exercise,
     sets: WorkoutSet[],
     gender: Gender,
-    fallbackBodyweightKg: number,
+    currentBodyweightKg: number,
     options?: RankCalculationOptions,
 ): RankResult {
     let bestRank: RankResult | null = null;
@@ -220,7 +257,7 @@ export function calculateBestRankForExercise(
         }
 
         const bwSnapshot =
-            set.bodyweightKg > 0 ? set.bodyweightKg : fallbackBodyweightKg;
+            set.bodyweightKg > 0 ? set.bodyweightKg : currentBodyweightKg;
         const set1Rm = calculateSet1RM(
             set.weightKg,
             set.reps,
@@ -232,7 +269,9 @@ export function calculateBestRankForExercise(
             exerciseSlug: exercise.slug,
             estimated1RmKg: set1Rm,
             bodyweightKg: bwSnapshot,
+            targetBodyweightKg: currentBodyweightKg,
             gender,
+            loadType: exercise.loadType,
         });
 
         if (
@@ -252,8 +291,10 @@ export function calculateBestRankForExercise(
     return calculateRankFrom1RM({
         exerciseSlug: exercise.slug,
         estimated1RmKg: 0,
-        bodyweightKg: fallbackBodyweightKg,
+        bodyweightKg: currentBodyweightKg,
+        targetBodyweightKg: currentBodyweightKg,
         gender,
+        loadType: exercise.loadType,
     });
 }
 
@@ -366,6 +407,7 @@ export function calculateOverallRank({
             effectiveRank: RANK_TIERS[0],
             uncappedRank: RANK_TIERS[0],
             isCapped: false,
+            nextCapTier: null,
             nextTier: RANK_TIERS[1],
             progressToNext: 0,
             filledSlotsCount: 0,
@@ -403,14 +445,21 @@ export function calculateOverallRank({
         progressToNext = roundTo(Math.min(0.999, Math.max(0, rawProgress)), 3);
     }
 
-    const slotsNeededToUnlock = isCapped
-        ? Math.max(0, getRequiredSlotsForLevel(effectiveLevel + 1) - filledSlotsCount)
-        : 0;
+    let nextCapTier: RankTier | null = null;
+    let slotsNeededToUnlock = 0;
+
+    if (isCapped) {
+        const requiredSlotsForNextCap = getRequiredSlotsForLevel(effectiveLevel + 1);
+        const nextCapMaxLevel = getMaxAllowedLevel(requiredSlotsForNextCap);
+        nextCapTier = getTierByLevel(Math.min(uncappedLevel, nextCapMaxLevel));
+        slotsNeededToUnlock = Math.max(0, requiredSlotsForNextCap - filledSlotsCount);
+    }
 
     return {
         effectiveRank,
         uncappedRank,
         isCapped,
+        nextCapTier,
         nextTier,
         progressToNext,
         filledSlotsCount,

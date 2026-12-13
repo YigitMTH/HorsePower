@@ -9,8 +9,12 @@ import {
 /** Reps above this ceiling are capped in Epley 1RM math to avoid inflated estimates */
 export const MAX_EPLEY_RANK_REPS = 12;
 
-/** Maximum continuous score per movement slot (prevents one outlier lift masking weak slots) */
-export const MAX_SLOT_SCORE = 7;
+/**
+ * Maximum continuous score per movement slot (7.0 = Sleipnir floor, +0.25 headroom).
+ * Allows 4 strong Sleipnir patterns + 1 Bucephalus pattern to average >= 7.0
+ * without letting a single outlier lift mask weak patterns.
+ */
+export const MAX_SLOT_SCORE = 7.25;
 
 export const ALL_RANK_SLOTS: RankSlot[] = [
     'horizontal_push',
@@ -136,9 +140,16 @@ export const EXERCISE_STANDARDS: Record<string, ExerciseStandard> = {
     },
 };
 
-/** Fallback ratios if a user tracks a custom exercise without preset standards */
+/** Fallback ratios if a user tracks a custom external-load exercise without preset standards */
 export const FALLBACK_STANDARD: ExerciseStandard = {
     slug: 'default',
     male: [0, 0.5, 0.75, 1.0, 1.25, 1.5, 1.85],
     female: [0, 0.3, 0.5, 0.7, 0.9, 1.1, 1.35],
+};
+
+/** Fallback ratios for bodyweight_plus exercises where 1 strict BW rep starts at 1.0x BW */
+export const FALLBACK_BODYWEIGHT_STANDARD: ExerciseStandard = {
+    slug: 'default-bodyweight',
+    male: [0, 1.0, 1.15, 1.3, 1.45, 1.65, 1.85],
+    female: [0, 0.85, 1.0, 1.15, 1.3, 1.45, 1.65],
 };
