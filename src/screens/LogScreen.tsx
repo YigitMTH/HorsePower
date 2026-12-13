@@ -1,59 +1,44 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-    ActivityIndicator,
     Alert,
     Keyboard,
-    Platform,
     Pressable,
     ScrollView,
-    StatusBar,
     StyleSheet,
     Text,
     TextInput,
     View,
 } from 'react-native';
+import { ScreenShell } from '../components/ScreenShell';
+import { useRestTimerControls } from '../context/RestTimerContext';
 import {
     LOAD_TYPE_LABELS,
     MAX_EPLEY_RANK_REPS,
     RANK_SLOT_LABELS,
 } from '../data/rankStandards';
-import {
-    deleteWorkoutSet,
-    getAllExercises,
-    getAllWorkoutSets,
-    getRecentSets,
-    getUserProfile,
-    logWorkoutSet,
-    updateUserProfile,
-    WorkoutSetWithExercise,
-} from '../db/repositories';
-import {
-    calculateBestRankForExercise,
-    calculateOverallRank,
-} from '../engine/rankEngine';
-import {
-    Exercise,
-    Gender,
-    LoadType,
-    RankResult,
-    UserProfile,
-    WorkoutSet,
-} from '../types';
+import { WorkoutSetWithExercise } from '../db/repositories';
+import { useDockInset } from '../hooks/useDockInset';
+import { useWorkoutStore } from '../store/useWorkoutStore';
+import { LoadType } from '../types';
+
+const REST_PRESETS = [60, 90, 120, 180];
 
 function parseDecimal(raw: string): number {
     const normalized = raw.trim().replace(',', '.');
     return Number.parseFloat(normalized);
 }
 
-function getWeightInputMeta(loadType: LoadType): {
-    label: string;
-    placeholder: string;
-} {
+function getWeightInputMeta(
+    loadType: LoadType,
+    isAssisted: boolean,
+): { label: string; placeholder: string } {
     switch (loadType) {
         case 'dumbbell_single':
             return { label: 'Weight per hand (kg)', placeholder: '25' };
         case 'bodyweight_plus':
-            return { label: 'Added / Assisted (kg)', placeholder: '0 (or -20)' };
+            return isAssisted
+                ? { label: 'Assisted Weight (kg)', placeholder: '20' }
+                : { label: 'Added Weight (kg)', placeholder: '0' };
         case 'barbell':
         case 'machine':
         default:
@@ -73,78 +58,41 @@ function formatLoggedSetWeight(set: WorkoutSetWithExercise): string {
     return `${set.weightKg} kg`;
 }
 
-export function HomeScreen() {
-    const [loading, setLoading] = useState(true);
-    const [profile, setProfile] = useState<UserProfile | null>(null);
-    const [exercises, setExercises] = useState<Exercise[]>([]);
-    const [allSets, setAllSets] = useState<WorkoutSet[]>([]);
-    const [recentSets, setRecentSets] = useState<WorkoutSetWithExercise[]>([]);
+function formatReps(reps: number): string {
+    return reps === 1 ? '1 rep' : `${reps} reps`;
+}
+
+export function LogScreen() {
+    const profile = useWorkoutStore((s) => s.profile);
+    const exercises = useWorkoutStore((s) => s.exercises);
+    const recentSets = useWorkoutStore((s) => s.recentSets);
+    const exerciseRanks = useWorkoutStore((s) => s.exerciseRanks);
+    const overallRank = useWorkoutStore((s) => s.overallRank);
+    const logSet = useWorkoutStore((s) => s.logSet);
+    const deleteSet = useWorkoutStore((s) => s.deleteSet);
+
+    const { startTimer } = useRestTimerControls();
+    const { contentBottomPadding } = useDockInset();
 
     const [selectedSlug, setSelectedSlug] = useState<string>('bench-press');
-    const [bodyweightInput, setBodyweightInput] = useState<string>('');
     const [weightInput, setWeightInput] = useState<string>('');
     const [repsInput, setRepsInput] = useState<string>('');
-    const [saving, setSaving] = useState(false);
-
-    const loadData = useCallback(async () => {
-        const [loadedProfile, loadedExercises, loadedAllSets, loadedRecent] =
-            await Promise.all([
-                getUserProfile(),
-                getAllExercises(),
-                getAllWorkoutSets(),
-                getRecentSets(15),
-            ]);
-
-        setProfile(loadedProfile);
-        setBodyweightInput(String(loadedProfile.bodyweightKg));
-        setExercises(loadedExercises);
-        setAllSets(loadedAllSets);
-        setRecentSets(loadedRecent);
-
-        setSelectedSlug((prev) =>
-            loadedExercises.length > 0 && !loadedExercises.some((e) => e.slug === prev)
-                ? loadedExercises[0].slug
-                : prev,
-        );
-    }, []);
-
-    useEffect(() => {
-        loadData()
-            .catch((err) => {
-                Alert.alert('Database Error', String(err));
-            })
-            .finally(() => setLoading(false));
-    }, [loadData]);
+    const [isAssisted, setIsAssisted] = useState<boolean>(false);
+    const [saving, setSaving] = useState<boolean>(false);
 
     const selectedExercise = useMemo(
         () => exercises.find((e) => e.slug === selectedSlug) ?? exercises[0] ?? null,
         [exercises, selectedSlug],
     );
 
-    const activeRank = useMemo<RankResult | undefined>(() => {
-        if (!profile || !selectedExercise) return undefined;
+    const activeRank = selectedExercise
+        ? exerciseRanks[selectedExercise.slug]
+        : undefined;
 
-        return calculateBestRankForExercise(
-            selectedExercise,
-            allSets,
-            profile.gender,
-            profile.bodyweightKg,
-        );
-    }, [selectedExercise, allSets, profile]);
-
-    const overallRank = useMemo(
-        () =>
-            calculateOverallRank({
-                exercises,
-                sets: allSets,
-                gender: profile?.gender ?? 'male',
-                fallbackBodyweightKg: profile?.bodyweightKg ?? 80,
-            }),
-        [exercises, allSets, profile],
-    );
+    const isBodyweightPlus = selectedExercise?.loadType === 'bodyweight_plus';
 
     const weightFieldMeta = selectedExercise
-        ? getWeightInputMeta(selectedExercise.loadType)
+        ? getWeightInputMeta(selectedExercise.loadType, isAssisted)
         : { label: 'Weight (kg)', placeholder: '100' };
 
     const parsedRepsPreview = Number.parseInt(repsInput.trim(), 10);
@@ -152,65 +100,33 @@ export function HomeScreen() {
         Number.isInteger(parsedRepsPreview) &&
         parsedRepsPreview > MAX_EPLEY_RANK_REPS;
 
-    const handleSaveBodyweight = async () => {
-        if (!profile) return;
-        const parsed = parseDecimal(bodyweightInput);
-
-        if (!Number.isFinite(parsed) || parsed < 25 || parsed > 300) {
-            Alert.alert('Invalid Bodyweight', 'Enter a bodyweight between 25 and 300 kg.');
-            return;
-        }
-
-        Keyboard.dismiss();
-        try {
-            const updated = await updateUserProfile({
-                bodyweightKg: Math.round(parsed * 10) / 10,
-                gender: profile.gender,
-                unit: profile.unit,
-            });
-            setProfile(updated);
-            setBodyweightInput(String(updated.bodyweightKg));
-        } catch (err) {
-            Alert.alert('Profile Update Failed', String(err));
-        }
-    };
-
-    const handleSelectGender = async (gender: Gender) => {
-        if (!profile || profile.gender === gender) return;
-
-        try {
-            const updated = await updateUserProfile({
-                bodyweightKg: profile.bodyweightKg,
-                gender,
-                unit: profile.unit,
-            });
-            setProfile(updated);
-        } catch (err) {
-            Alert.alert('Profile Update Failed', String(err));
-        }
-    };
-
     const handleLogSet = async () => {
         if (!selectedExercise || !profile || saving) return;
 
-        const isBodyweightPlus = selectedExercise.loadType === 'bodyweight_plus';
-        const weightKg =
+        const rawWeight =
             isBodyweightPlus && weightInput.trim() === ''
                 ? 0
                 : parseDecimal(weightInput);
         const reps = Number.parseInt(repsInput.trim(), 10);
 
+        const signedWeightKg = isBodyweightPlus
+            ? isAssisted
+                ? -Math.abs(rawWeight)
+                : Math.abs(rawWeight)
+            : rawWeight;
+
         const isValidWeight = isBodyweightPlus
-            ? Number.isFinite(weightKg) &&
-            weightKg <= 1500 &&
-            profile.bodyweightKg + weightKg > 0
-            : Number.isFinite(weightKg) && weightKg > 0 && weightKg <= 1500;
+            ? Number.isFinite(rawWeight) &&
+            rawWeight >= 0 &&
+            rawWeight <= 1500 &&
+            profile.bodyweightKg + signedWeightKg > 0
+            : Number.isFinite(rawWeight) && rawWeight > 0 && rawWeight <= 1500;
 
         if (!isValidWeight) {
             Alert.alert(
                 'Invalid Weight',
                 isBodyweightPlus
-                    ? 'Enter added or assisted weight in kg (e.g. 0, 10, or -20; total load must stay above 0 kg).'
+                    ? 'Enter a non-negative kg value (total load after assistance must stay above 0 kg).'
                     : 'Enter a valid weight in kg.',
             );
             return;
@@ -225,16 +141,14 @@ export function HomeScreen() {
         Keyboard.dismiss();
 
         try {
-            await logWorkoutSet({
+            await logSet({
                 exerciseId: selectedExercise.id,
-                weightKg,
+                weightKg: signedWeightKg,
                 reps,
-                bodyweightKg: profile.bodyweightKg,
             });
 
             setWeightInput('');
             setRepsInput('');
-            await loadData();
         } catch (err) {
             Alert.alert('Save Failed', String(err));
         } finally {
@@ -245,7 +159,7 @@ export function HomeScreen() {
     const confirmDeleteSet = (set: WorkoutSetWithExercise) => {
         Alert.alert(
             'Delete Set',
-            `Remove ${set.exerciseName} (${formatLoggedSetWeight(set)} × ${set.reps} reps)?`,
+            `Remove ${set.exerciseName} (${formatLoggedSetWeight(set)} × ${formatReps(set.reps)})?`,
             [
                 { text: 'Cancel', style: 'cancel' },
                 {
@@ -253,8 +167,7 @@ export function HomeScreen() {
                     style: 'destructive',
                     onPress: async () => {
                         try {
-                            await deleteWorkoutSet(set.id);
-                            await loadData();
+                            await deleteSet(set.id);
                         } catch (err) {
                             Alert.alert('Delete Failed', String(err));
                         }
@@ -264,26 +177,22 @@ export function HomeScreen() {
         );
     };
 
-    if (loading || !profile) {
-        return (
-            <View style={styles.center}>
-                <ActivityIndicator size="large" color="#67C5AF" />
-                <Text style={styles.loadingText}>Loading HorsePower...</Text>
-            </View>
-        );
-    }
-
     return (
-        <View style={styles.safeContainer}>
+        <ScreenShell>
             <ScrollView
-                contentContainerStyle={styles.scrollContent}
+                contentContainerStyle={[
+                    styles.scrollContent,
+                    { paddingBottom: contentBottomPadding },
+                ]}
                 keyboardShouldPersistTaps="handled"
             >
                 {/* Header & Overall Rank */}
                 <View style={styles.header}>
                     <View>
                         <Text style={styles.appTitle}>HorsePower</Text>
-                        <Text style={styles.subtitle}>Offline Strength Tracker</Text>
+                        <Text style={styles.subtitle}>
+                            {profile ? `${profile.bodyweightKg} kg BW` : 'Offline Tracker'}
+                        </Text>
                     </View>
 
                     <View
@@ -303,7 +212,8 @@ export function HomeScreen() {
                             {overallRank.effectiveRank.name}
                         </Text>
                         <Text style={styles.overallPatterns}>
-                            {overallRank.filledSlotsCount}/{overallRank.totalSlotsCount} patterns
+                            {overallRank.filledSlotsCount}/{overallRank.totalSlotsCount}{' '}
+                            patterns
                         </Text>
                     </View>
                 </View>
@@ -319,73 +229,6 @@ export function HomeScreen() {
                     </View>
                 )}
 
-                {/* Profile Card */}
-                <View style={styles.card}>
-                    <Text style={styles.sectionTitle}>PROFILE</Text>
-
-                    <View style={styles.profileRow}>
-                        <View style={styles.bwInputGroup}>
-                            <Text style={styles.fieldLabel}>Bodyweight (kg)</Text>
-                            <View style={styles.bwControl}>
-                                <TextInput
-                                    style={styles.bwInput}
-                                    value={bodyweightInput}
-                                    onChangeText={setBodyweightInput}
-                                    keyboardType="decimal-pad"
-                                    placeholder="80"
-                                    placeholderTextColor="#64748B"
-                                />
-                                <Pressable
-                                    style={styles.smallButton}
-                                    onPress={handleSaveBodyweight}
-                                >
-                                    <Text style={styles.smallButtonText}>Save</Text>
-                                </Pressable>
-                            </View>
-                        </View>
-
-                        <View style={styles.genderGroup}>
-                            <Text style={styles.fieldLabel}>Standard</Text>
-                            <View style={styles.genderRow}>
-                                <Pressable
-                                    style={[
-                                        styles.genderButton,
-                                        profile.gender === 'male' && styles.genderButtonMaleActive,
-                                    ]}
-                                    onPress={() => handleSelectGender('male')}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.genderText,
-                                            profile.gender === 'male' && styles.genderTextMale,
-                                        ]}
-                                    >
-                                        𐂅 Male
-                                    </Text>
-                                </Pressable>
-
-                                <Pressable
-                                    style={[
-                                        styles.genderButton,
-                                        profile.gender === 'female' &&
-                                        styles.genderButtonFemaleActive,
-                                    ]}
-                                    onPress={() => handleSelectGender('female')}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.genderText,
-                                            profile.gender === 'female' && styles.genderTextFemale,
-                                        ]}
-                                    >
-                                        𐂄 Female
-                                    </Text>
-                                </Pressable>
-                            </View>
-                        </View>
-                    </View>
-                </View>
-
                 {/* Exercise Selector */}
                 <ScrollView
                     horizontal
@@ -398,10 +241,16 @@ export function HomeScreen() {
                             <Pressable
                                 key={exercise.id}
                                 style={[styles.chip, isActive && styles.chipActive]}
-                                onPress={() => setSelectedSlug(exercise.slug)}
+                                onPress={() => {
+                                    setSelectedSlug(exercise.slug);
+                                    setIsAssisted(false);
+                                }}
                             >
                                 <Text
-                                    style={[styles.chipText, isActive && styles.chipTextActive]}
+                                    style={[
+                                        styles.chipText,
+                                        isActive && styles.chipTextActive,
+                                    ]}
                                 >
                                     {exercise.name}
                                 </Text>
@@ -475,7 +324,9 @@ export function HomeScreen() {
                                     </Text>
                                     <Text style={styles.progressText}>
                                         {activeRank.nextTier
-                                            ? `Next: ${activeRank.nextTier.name} (+${activeRank.kgToNextTier} kg 1RM)`
+                                            ? activeRank.kgToNextTier > 0
+                                                ? `Next: ${activeRank.nextTier.name} (+${activeRank.kgToNextTier} kg 1RM)`
+                                                : `At ${profile?.bodyweightKg ?? 80} kg BW, log a set to promote`
                                             : 'Max Tier Reached'}
                                     </Text>
                                 </View>
@@ -486,7 +337,48 @@ export function HomeScreen() {
 
                 {/* Log Set Form */}
                 <View style={styles.card}>
-                    <Text style={styles.sectionTitle}>LOG SET</Text>
+                    <View style={styles.sectionHeaderRow}>
+                        <Text style={styles.sectionTitle}>LOG SET</Text>
+
+                        {isBodyweightPlus && (
+                            <View style={styles.assistToggle}>
+                                <Pressable
+                                    style={[
+                                        styles.assistOption,
+                                        !isAssisted && styles.assistOptionActive,
+                                    ]}
+                                    onPress={() => setIsAssisted(false)}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.assistOptionText,
+                                            !isAssisted && styles.assistOptionTextActive,
+                                        ]}
+                                    >
+                                        + Added
+                                    </Text>
+                                </Pressable>
+
+                                <Pressable
+                                    style={[
+                                        styles.assistOption,
+                                        isAssisted && styles.assistOptionActive,
+                                    ]}
+                                    onPress={() => setIsAssisted(true)}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.assistOptionText,
+                                            isAssisted && styles.assistOptionTextActive,
+                                        ]}
+                                    >
+                                        - Assisted
+                                    </Text>
+                                </Pressable>
+                            </View>
+                        )}
+                    </View>
+
                     <View style={styles.formRow}>
                         <View style={styles.inputCol}>
                             <Text style={styles.fieldLabel}>{weightFieldMeta.label}</Text>
@@ -494,11 +386,7 @@ export function HomeScreen() {
                                 style={styles.input}
                                 value={weightInput}
                                 onChangeText={setWeightInput}
-                                keyboardType={
-                                    selectedExercise?.loadType === 'bodyweight_plus'
-                                        ? 'numbers-and-punctuation'
-                                        : 'decimal-pad'
-                                }
+                                keyboardType="decimal-pad"
                                 placeholder={weightFieldMeta.placeholder}
                                 placeholderTextColor="#64748B"
                             />
@@ -533,6 +421,22 @@ export function HomeScreen() {
                             {saving ? 'Saving...' : 'Log Set'}
                         </Text>
                     </Pressable>
+
+                    {/* Quick Rest Timer Presets */}
+                    <View style={styles.restRow}>
+                        <Text style={styles.restLabel}>Rest Timer:</Text>
+                        <View style={styles.restChips}>
+                            {REST_PRESETS.map((seconds) => (
+                                <Pressable
+                                    key={seconds}
+                                    style={styles.restChip}
+                                    onPress={() => startTimer(seconds)}
+                                >
+                                    <Text style={styles.restChipText}>{seconds}s</Text>
+                                </Pressable>
+                            ))}
+                        </View>
+                    </View>
                 </View>
 
                 {/* Recent Sets */}
@@ -544,19 +448,23 @@ export function HomeScreen() {
                             No sets logged yet. Enter a lift above to calculate your rank.
                         </Text>
                     ) : (
-                        recentSets.map((set) => (
+                        recentSets.slice(0, 8).map((set) => (
                             <View key={set.id} style={styles.setRow}>
                                 <View style={{ flex: 1 }}>
-                                    <Text style={styles.setExercise}>{set.exerciseName}</Text>
+                                    <Text style={styles.setExercise}>
+                                        {set.exerciseName}
+                                    </Text>
                                     <Text style={styles.setDetails}>
-                                        {formatLoggedSetWeight(set)} × {set.reps} reps · Est. 1RM:{' '}
-                                        {set.estimated1RmKg} kg · @ {set.bodyweightKg} kg BW
+                                        {formatLoggedSetWeight(set)} × {formatReps(set.reps)} ·
+                                        Est. 1RM: {set.estimated1RmKg} kg · @ {set.bodyweightKg}{' '}
+                                        kg BW
                                     </Text>
                                 </View>
 
                                 <Pressable
                                     style={styles.deleteButton}
                                     onPress={() => confirmDeleteSet(set)}
+                                    hitSlop={6}
                                 >
                                     <Text style={styles.deleteButtonText}>✕</Text>
                                 </Pressable>
@@ -565,37 +473,20 @@ export function HomeScreen() {
                     )}
                 </View>
             </ScrollView>
-        </View>
+        </ScreenShell>
     );
 }
 
 const styles = StyleSheet.create({
-    safeContainer: {
-        flex: 1,
-        backgroundColor: '#0F172A',
-        paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 44,
-    },
-    center: {
-        flex: 1,
-        backgroundColor: '#0F172A',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 12,
-    },
-    loadingText: {
-        color: '#94A3B8',
-        fontSize: 14,
-    },
     scrollContent: {
         padding: 16,
-        paddingBottom: 40,
         gap: 14,
     },
     header: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        marginBottom: 4,
+        marginBottom: 2,
     },
     appTitle: {
         color: '#F8FAFC',
@@ -645,91 +536,6 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         lineHeight: 17,
     },
-    card: {
-        backgroundColor: '#1E293B',
-        borderRadius: 14,
-        padding: 14,
-        borderWidth: 1,
-        borderColor: '#334155',
-        gap: 10,
-    },
-    sectionTitle: {
-        color: '#CBD5E1',
-        fontSize: 13,
-        fontWeight: '700',
-        letterSpacing: 0.6,
-    },
-    profileRow: {
-        flexDirection: 'row',
-        gap: 12,
-        alignItems: 'flex-end',
-    },
-    bwInputGroup: {
-        flex: 1,
-        gap: 6,
-    },
-    bwControl: {
-        flexDirection: 'row',
-        gap: 6,
-    },
-    bwInput: {
-        flex: 1,
-        backgroundColor: '#0F172A',
-        color: '#F8FAFC',
-        borderRadius: 10,
-        borderWidth: 1,
-        borderColor: '#334155',
-        paddingHorizontal: 10,
-        paddingVertical: 8,
-        fontSize: 15,
-    },
-    smallButton: {
-        backgroundColor: '#334155',
-        borderRadius: 10,
-        paddingHorizontal: 12,
-        justifyContent: 'center',
-    },
-    smallButtonText: {
-        color: '#F8FAFC',
-        fontWeight: '700',
-        fontSize: 13,
-    },
-    genderGroup: {
-        flex: 1.1,
-        gap: 6,
-    },
-    genderRow: {
-        flexDirection: 'row',
-        gap: 6,
-    },
-    genderButton: {
-        flex: 1,
-        backgroundColor: '#0F172A',
-        borderRadius: 10,
-        borderWidth: 1,
-        borderColor: '#334155',
-        paddingVertical: 9,
-        alignItems: 'center',
-    },
-    genderButtonMaleActive: {
-        borderColor: '#60A5FA',
-        backgroundColor: '#60A5FA22',
-    },
-    genderButtonFemaleActive: {
-        borderColor: '#F472B6',
-        backgroundColor: '#F472B622',
-    },
-    genderText: {
-        color: '#94A3B8',
-        fontSize: 13,
-        fontWeight: '700',
-    },
-    genderTextMale: {
-        color: '#60A5FA',
-    },
-    genderTextFemale: {
-        color: '#F472B6',
-    },
     chipList: {
         gap: 8,
         paddingVertical: 2,
@@ -754,6 +560,49 @@ const styles = StyleSheet.create({
     chipTextActive: {
         color: '#67C5AF',
         fontWeight: '700',
+    },
+    card: {
+        backgroundColor: '#1E293B',
+        borderRadius: 14,
+        padding: 14,
+        borderWidth: 1,
+        borderColor: '#334155',
+        gap: 10,
+    },
+    sectionHeaderRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+    },
+    sectionTitle: {
+        color: '#CBD5E1',
+        fontSize: 12,
+        fontWeight: '700',
+        letterSpacing: 0.8,
+    },
+    assistToggle: {
+        flexDirection: 'row',
+        backgroundColor: '#0F172A',
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: '#334155',
+        padding: 2,
+    },
+    assistOption: {
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 6,
+    },
+    assistOptionActive: {
+        backgroundColor: '#67C5AF22',
+    },
+    assistOptionText: {
+        color: '#94A3B8',
+        fontSize: 11,
+        fontWeight: '700',
+    },
+    assistOptionTextActive: {
+        color: '#67C5AF',
     },
     rankHeader: {
         flexDirection: 'row',
@@ -804,6 +653,7 @@ const styles = StyleSheet.create({
     progressFooter: {
         flexDirection: 'row',
         justifyContent: 'space-between',
+        gap: 8,
     },
     progressText: {
         color: '#94A3B8',
@@ -851,6 +701,36 @@ const styles = StyleSheet.create({
         color: '#0F172A',
         fontSize: 15,
         fontWeight: '800',
+    },
+    restRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingTop: 4,
+        borderTopWidth: 1,
+        borderTopColor: '#334155',
+    },
+    restLabel: {
+        color: '#94A3B8',
+        fontSize: 12,
+        fontWeight: '700',
+    },
+    restChips: {
+        flexDirection: 'row',
+        gap: 6,
+    },
+    restChip: {
+        backgroundColor: '#0F172A',
+        borderWidth: 1,
+        borderColor: '#334155',
+        borderRadius: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+    },
+    restChipText: {
+        color: '#CBD5E1',
+        fontSize: 12,
+        fontWeight: '700',
     },
     emptyText: {
         color: '#64748B',
