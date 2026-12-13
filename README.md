@@ -11,7 +11,7 @@ I got tired of fitness apps locking basic features behind monthly subscriptions 
 - **Custom Art:** Planning to draw my own mascot and rank badges to swap in once the core actually works.
 
 ## Current Status
-**`v0.1.1` — Core Offline Engine & Hardened Schema is live.** Non-destructive SQLite migrations (`PRAGMA user_version`), movement-pattern balance caps, equipment load types, bodyweight snapshots, and the workout logger / live rank screen are built and running on Android via Expo Go. Check [`STATUS.md`](./STATUS.md) to see what's done vs. what's next for `v0.2.0`.
+**`v0.1.2` — Hardened Core Engine & Offline Persistence is live.** Non-destructive SQLite migrations (`v1 → v3`), movement-pattern balance caps with Sleipnir headroom, equipment load types, bodyweight snapshots, and a guarded workout logger / live rank screen are built and running on Android via Expo Go. Check [`STATUS.md`](./STATUS.md) to see what's done vs. what's next for `v0.2.0` (4-tab floating dock navigation, shared store, rest timer, expanded library, and Horse Benchmarks).
 
 ## Stack
 - React Native (Expo) & TypeScript
