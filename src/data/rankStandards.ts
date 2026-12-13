@@ -1,4 +1,39 @@
-import { ExerciseStandard, MuscleGroup, RankTier } from '../types';
+import {
+    ExerciseStandard,
+    LoadType,
+    MuscleGroup,
+    RankSlot,
+    RankTier,
+} from '../types';
+
+/** Reps above this ceiling are capped in Epley 1RM math to avoid inflated estimates */
+export const MAX_EPLEY_RANK_REPS = 12;
+
+/** Maximum continuous score per movement slot (prevents one outlier lift masking weak slots) */
+export const MAX_SLOT_SCORE = 7;
+
+export const ALL_RANK_SLOTS: RankSlot[] = [
+    'horizontal_push',
+    'vertical_push',
+    'squat',
+    'hinge',
+    'pull',
+];
+
+export const RANK_SLOT_LABELS: Record<RankSlot, string> = {
+    horizontal_push: 'Horizontal Push',
+    vertical_push: 'Vertical Push',
+    squat: 'Squat',
+    hinge: 'Hinge',
+    pull: 'Pull',
+};
+
+export const LOAD_TYPE_LABELS: Record<LoadType, string> = {
+    barbell: 'Barbell',
+    dumbbell_single: 'Dumbbell (per hand)',
+    bodyweight_plus: 'Bodyweight + Added',
+    machine: 'Machine',
+};
 
 export const RANK_TIERS: RankTier[] = [
     { id: 'foal', level: 1, name: 'Foal', color: '#94A3B8' },
@@ -14,15 +49,53 @@ export interface SeedExercise {
     slug: string;
     name: string;
     muscleGroup: MuscleGroup;
+    loadType: LoadType;
+    rankSlot: RankSlot | null;
 }
 
 export const DEFAULT_EXERCISES: SeedExercise[] = [
-    { slug: 'bench-press', name: 'Barbell Bench Press', muscleGroup: 'chest' },
-    { slug: 'back-squat', name: 'Barbell Back Squat', muscleGroup: 'legs' },
-    { slug: 'deadlift', name: 'Deadlift', muscleGroup: 'back' },
-    { slug: 'overhead-press', name: 'Overhead Press', muscleGroup: 'shoulders' },
-    { slug: 'barbell-row', name: 'Barbell Row', muscleGroup: 'back' },
-    { slug: 'leg-press', name: 'Leg Press', muscleGroup: 'legs' },
+    {
+        slug: 'bench-press',
+        name: 'Barbell Bench Press',
+        muscleGroup: 'chest',
+        loadType: 'barbell',
+        rankSlot: 'horizontal_push',
+    },
+    {
+        slug: 'back-squat',
+        name: 'Barbell Back Squat',
+        muscleGroup: 'legs',
+        loadType: 'barbell',
+        rankSlot: 'squat',
+    },
+    {
+        slug: 'deadlift',
+        name: 'Deadlift',
+        muscleGroup: 'back',
+        loadType: 'barbell',
+        rankSlot: 'hinge',
+    },
+    {
+        slug: 'overhead-press',
+        name: 'Overhead Press',
+        muscleGroup: 'shoulders',
+        loadType: 'barbell',
+        rankSlot: 'vertical_push',
+    },
+    {
+        slug: 'barbell-row',
+        name: 'Barbell Row',
+        muscleGroup: 'back',
+        loadType: 'barbell',
+        rankSlot: 'pull',
+    },
+    {
+        slug: 'leg-press',
+        name: 'Leg Press',
+        muscleGroup: 'legs',
+        loadType: 'machine',
+        rankSlot: 'squat',
+    },
 ];
 
 /**
