@@ -110,7 +110,7 @@ export function calculateRankFrom1RM({
     const safe1Rm = Math.max(0, roundTo(estimated1RmKg, 1));
 
     // Guard against invalid/unset bodyweight so we never produce NaN or Infinity
-    if (bodyweightKg <= 0 || safe1Rm <= 0) {
+    if (bodyweightKg <= 0) {
         return {
             tier: RANK_TIERS[0],
             nextTier: RANK_TIERS[1],
