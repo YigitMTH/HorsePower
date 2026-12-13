@@ -288,4 +288,135 @@ interface CalculateOverallRankParams {
 }
 
 /**
- * Computes overall HorsePower rank across
+ * Computes overall HorsePower rank across the 5 core movement patterns (rank_slot).
+ * - Isolation / unranked exercises (rankSlot === null) are excluded.
+ * - Multiple variations in the same slot compete by clamped continuousScore.
+ * - Applies a graduated balance cap based on distinct filled patterns.
+ */
+export function calculateOverallRank({
+                                         exercises,
+                                         sets,
+                                         gender,
+                                         fallbackBodyweightKg,
+                                         options,
+                                     }: CalculateOverallRankParams): OverallRankResult {
+    const setsByExercise = new Map<number, WorkoutSet[]>();
+    for (const set of sets) {
+        if (options?.sinceDate && !isOnOrAfter(set.performedAt, options.sinceDate)) {
+            continue;
+        }
+        const bucket = setsByExercise.get(set.exerciseId);
+        if (bucket) {
+            bucket.push(set);
+        } else {
+            setsByExercise.set(set.exerciseId, [set]);
+        }
+    }
+
+    const bestBySlot = new Map<string, SlotRankSummary>();
+
+    for (const exercise of exercises) {
+        if (!exercise.rankSlot) {
+            continue;
+        }
+        const exerciseSets = setsByExercise.get(exercise.id);
+        if (!exerciseSets || exerciseSets.length === 0) {
+            continue;
+        }
+
+        const rank = calculateBestRankForExercise(
+            exercise,
+            exerciseSets,
+            gender,
+            fallbackBodyweightKg,
+            options,
+        );
+
+        if (rank.estimated1RmKg <= 0) {
+            continue;
+        }
+
+        const currentLeader = bestBySlot.get(exercise.rankSlot);
+        if (
+            !currentLeader ||
+            rank.continuousScore > currentLeader.rank.continuousScore ||
+            (rank.continuousScore === currentLeader.rank.continuousScore &&
+                rank.bodyweightRatio > currentLeader.rank.bodyweightRatio)
+        ) {
+            bestBySlot.set(exercise.rankSlot, {
+                slot: exercise.rankSlot,
+                exerciseId: exercise.id,
+                exerciseSlug: exercise.slug,
+                exerciseName: exercise.name,
+                rank,
+            });
+        }
+    }
+
+    const slotBreakdown = ALL_RANK_SLOTS.map((slot) => bestBySlot.get(slot)).filter(
+        (entry): entry is SlotRankSummary => entry !== undefined,
+    );
+
+    const totalSlotsCount = ALL_RANK_SLOTS.length;
+    const filledSlotsCount = slotBreakdown.length;
+    const maxAllowedLevel = getMaxAllowedLevel(filledSlotsCount);
+
+    if (filledSlotsCount === 0) {
+        return {
+            effectiveRank: RANK_TIERS[0],
+            uncappedRank: RANK_TIERS[0],
+            isCapped: false,
+            nextTier: RANK_TIERS[1],
+            progressToNext: 0,
+            filledSlotsCount: 0,
+            totalSlotsCount,
+            maxAllowedLevel,
+            slotsNeededToUnlock: 0,
+            slotBreakdown: [],
+        };
+    }
+
+    const avgScore =
+        slotBreakdown.reduce(
+            (sum, entry) => sum + Math.min(MAX_SLOT_SCORE, entry.rank.continuousScore),
+            0,
+        ) / filledSlotsCount;
+
+    const uncappedLevel = Math.min(
+        RANK_TIERS.length,
+        Math.max(1, Math.floor(avgScore)),
+    );
+    const effectiveLevel = Math.min(uncappedLevel, maxAllowedLevel);
+
+    const uncappedRank = getTierByLevel(uncappedLevel);
+    const effectiveRank = getTierByLevel(effectiveLevel);
+    const isCapped = uncappedLevel > effectiveLevel;
+
+    const nextTier =
+        effectiveLevel < RANK_TIERS.length
+            ? getTierByLevel(effectiveLevel + 1)
+            : null;
+
+    let progressToNext = 1;
+    if (!isCapped && nextTier) {
+        const rawProgress = avgScore - effectiveLevel;
+        progressToNext = roundTo(Math.min(0.999, Math.max(0, rawProgress)), 3);
+    }
+
+    const slotsNeededToUnlock = isCapped
+        ? Math.max(0, getRequiredSlotsForLevel(effectiveLevel + 1) - filledSlotsCount)
+        : 0;
+
+    return {
+        effectiveRank,
+        uncappedRank,
+        isCapped,
+        nextTier,
+        progressToNext,
+        filledSlotsCount,
+        totalSlotsCount,
+        maxAllowedLevel,
+        slotsNeededToUnlock,
+        slotBreakdown,
+    };
+}

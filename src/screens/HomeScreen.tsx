@@ -13,9 +13,14 @@ import {
     View,
 } from 'react-native';
 import {
+    LOAD_TYPE_LABELS,
+    MAX_EPLEY_RANK_REPS,
+    RANK_SLOT_LABELS,
+} from '../data/rankStandards';
+import {
     deleteWorkoutSet,
     getAllExercises,
-    getBest1RmByExercise,
+    getAllWorkoutSets,
     getRecentSets,
     getUserProfile,
     logWorkoutSet,
@@ -23,21 +28,54 @@ import {
     WorkoutSetWithExercise,
 } from '../db/repositories';
 import {
-    calculateOverallTier,
-    calculateRankFrom1RM,
+    calculateBestRankForExercise,
+    calculateOverallRank,
 } from '../engine/rankEngine';
-import { Exercise, Gender, RankResult, UserProfile } from '../types';
+import {
+    Exercise,
+    Gender,
+    LoadType,
+    RankResult,
+    UserProfile,
+    WorkoutSet,
+} from '../types';
 
 function parseDecimal(raw: string): number {
     const normalized = raw.trim().replace(',', '.');
     return Number.parseFloat(normalized);
 }
 
+function getWeightInputMeta(loadType: LoadType): {
+    label: string;
+    placeholder: string;
+} {
+    switch (loadType) {
+        case 'dumbbell_single':
+            return { label: 'Weight per hand (kg)', placeholder: '25' };
+        case 'bodyweight_plus':
+            return { label: 'Added Weight (kg)', placeholder: '0' };
+        case 'barbell':
+        case 'machine':
+        default:
+            return { label: 'Weight (kg)', placeholder: '100' };
+    }
+}
+
+function formatLoggedSetWeight(set: WorkoutSetWithExercise): string {
+    if (set.exerciseLoadType === 'bodyweight_plus') {
+        return set.weightKg > 0 ? `BW + ${set.weightKg} kg` : 'BW';
+    }
+    if (set.exerciseLoadType === 'dumbbell_single') {
+        return `${set.weightKg} kg/hand`;
+    }
+    return `${set.weightKg} kg`;
+}
+
 export function HomeScreen() {
     const [loading, setLoading] = useState(true);
     const [profile, setProfile] = useState<UserProfile | null>(null);
     const [exercises, setExercises] = useState<Exercise[]>([]);
-    const [best1RmMap, setBest1RmMap] = useState<Record<string, number>>({});
+    const [allSets, setAllSets] = useState<WorkoutSet[]>([]);
     const [recentSets, setRecentSets] = useState<WorkoutSetWithExercise[]>([]);
 
     const [selectedSlug, setSelectedSlug] = useState<string>('bench-press');
@@ -47,27 +85,26 @@ export function HomeScreen() {
     const [saving, setSaving] = useState(false);
 
     const loadData = useCallback(async () => {
-        const [loadedProfile, loadedExercises, loadedBestMap, loadedRecent] =
+        const [loadedProfile, loadedExercises, loadedAllSets, loadedRecent] =
             await Promise.all([
                 getUserProfile(),
                 getAllExercises(),
-                getBest1RmByExercise(),
+                getAllWorkoutSets(),
                 getRecentSets(15),
             ]);
 
         setProfile(loadedProfile);
         setBodyweightInput(String(loadedProfile.bodyweightKg));
         setExercises(loadedExercises);
-        setBest1RmMap(loadedBestMap);
+        setAllSets(loadedAllSets);
         setRecentSets(loadedRecent);
 
-        if (
-            loadedExercises.length > 0 &&
-            !loadedExercises.some((e) => e.slug === selectedSlug)
-        ) {
-            setSelectedSlug(loadedExercises[0].slug);
-        }
-    }, [selectedSlug]);
+        setSelectedSlug((prev) =>
+            loadedExercises.length > 0 && !loadedExercises.some((e) => e.slug === prev)
+                ? loadedExercises[0].slug
+                : prev,
+        );
+    }, []);
 
     useEffect(() => {
         loadData()
@@ -87,24 +124,39 @@ export function HomeScreen() {
 
         const result: Record<string, RankResult> = {};
         for (const ex of exercises) {
-            result[ex.slug] = calculateRankFrom1RM({
-                exerciseSlug: ex.slug,
-                estimated1RmKg: best1RmMap[ex.slug] ?? 0,
-                bodyweightKg: profile.bodyweightKg,
-                gender: profile.gender,
-            });
+            result[ex.slug] = calculateBestRankForExercise(
+                ex,
+                allSets,
+                profile.gender,
+                profile.bodyweightKg,
+            );
         }
         return result;
-    }, [exercises, best1RmMap, profile]);
+    }, [exercises, allSets, profile]);
 
-    const overallTier = useMemo(
-        () => calculateOverallTier(Object.values(exerciseRanks)),
-        [exerciseRanks],
+    const overallRank = useMemo(
+        () =>
+            calculateOverallRank({
+                exercises,
+                sets: allSets,
+                gender: profile?.gender ?? 'male',
+                fallbackBodyweightKg: profile?.bodyweightKg ?? 80,
+            }),
+        [exercises, allSets, profile],
     );
 
     const activeRank = selectedExercise
         ? exerciseRanks[selectedExercise.slug]
         : undefined;
+
+    const weightFieldMeta = selectedExercise
+        ? getWeightInputMeta(selectedExercise.loadType)
+        : { label: 'Weight (kg)', placeholder: '100' };
+
+    const parsedRepsPreview = Number.parseInt(repsInput.trim(), 10);
+    const showHighRepHint =
+        Number.isInteger(parsedRepsPreview) &&
+        parsedRepsPreview > MAX_EPLEY_RANK_REPS;
 
     const handleSaveBodyweight = async () => {
         if (!profile) return;
@@ -137,13 +189,26 @@ export function HomeScreen() {
     };
 
     const handleLogSet = async () => {
-        if (!selectedExercise || saving) return;
+        if (!selectedExercise || !profile || saving) return;
 
-        const weightKg = parseDecimal(weightInput);
+        const allowsZeroWeight = selectedExercise.loadType === 'bodyweight_plus';
+        const weightKg =
+            allowsZeroWeight && weightInput.trim() === ''
+                ? 0
+                : parseDecimal(weightInput);
         const reps = Number.parseInt(repsInput.trim(), 10);
 
-        if (!Number.isFinite(weightKg) || weightKg <= 0 || weightKg > 1500) {
-            Alert.alert('Invalid Weight', 'Enter a valid weight in kg.');
+        const isValidWeight = allowsZeroWeight
+            ? Number.isFinite(weightKg) && weightKg >= 0 && weightKg <= 1500
+            : Number.isFinite(weightKg) && weightKg > 0 && weightKg <= 1500;
+
+        if (!isValidWeight) {
+            Alert.alert(
+                'Invalid Weight',
+                allowsZeroWeight
+                    ? 'Enter added weight in kg (0 for bodyweight only).'
+                    : 'Enter a valid weight in kg.',
+            );
             return;
         }
 
@@ -160,6 +225,7 @@ export function HomeScreen() {
                 exerciseId: selectedExercise.id,
                 weightKg,
                 reps,
+                bodyweightKg: profile.bodyweightKg,
             });
 
             setWeightInput('');
@@ -206,15 +272,35 @@ export function HomeScreen() {
                     <View
                         style={[
                             styles.overallBadge,
-                            { borderColor: overallTier.color },
+                            { borderColor: overallRank.effectiveRank.color },
                         ]}
                     >
                         <Text style={styles.overallLabel}>OVERALL</Text>
-                        <Text style={[styles.overallRank, { color: overallTier.color }]}>
-                            {overallTier.name}
+                        <Text
+                            style={[
+                                styles.overallRank,
+                                { color: overallRank.effectiveRank.color },
+                            ]}
+                        >
+                            {overallRank.isCapped ? '🔒 ' : ''}
+                            {overallRank.effectiveRank.name}
+                        </Text>
+                        <Text style={styles.overallPatterns}>
+                            {overallRank.filledSlotsCount}/{overallRank.totalSlotsCount} patterns
                         </Text>
                     </View>
                 </View>
+
+                {overallRank.isCapped && (
+                    <View style={styles.capBanner}>
+                        <Text style={styles.capBannerText}>
+                            🔒 {overallRank.uncappedRank.name} ready — log{' '}
+                            {overallRank.slotsNeededToUnlock} more movement{' '}
+                            {overallRank.slotsNeededToUnlock === 1 ? 'pattern' : 'patterns'}{' '}
+                            to unlock.
+                        </Text>
+                    </View>
+                )}
 
                 {/* Profile Card */}
                 <View style={styles.card}>
@@ -315,6 +401,12 @@ export function HomeScreen() {
                                 <Text style={styles.exerciseTitle}>
                                     {selectedExercise.name}
                                 </Text>
+                                <Text style={styles.exerciseMeta}>
+                                    {selectedExercise.rankSlot
+                                        ? RANK_SLOT_LABELS[selectedExercise.rankSlot]
+                                        : 'Unranked (PR only)'}{' '}
+                                    · {LOAD_TYPE_LABELS[selectedExercise.loadType]}
+                                </Text>
                                 <Text style={styles.rankStats}>
                                     Best Est. 1RM:{' '}
                                     <Text style={styles.highlightValue}>
@@ -324,40 +416,54 @@ export function HomeScreen() {
                                 </Text>
                             </View>
 
-                            <View
-                                style={[
-                                    styles.tierPill,
-                                    { backgroundColor: `${activeRank.tier.color}22`, borderColor: activeRank.tier.color },
-                                ]}
-                            >
-                                <Text style={[styles.tierPillText, { color: activeRank.tier.color }]}>
-                                    Tier {activeRank.tier.level} · {activeRank.tier.name}
-                                </Text>
-                            </View>
+                            {selectedExercise.rankSlot && (
+                                <View
+                                    style={[
+                                        styles.tierPill,
+                                        {
+                                            backgroundColor: `${activeRank.tier.color}22`,
+                                            borderColor: activeRank.tier.color,
+                                        },
+                                    ]}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.tierPillText,
+                                            { color: activeRank.tier.color },
+                                        ]}
+                                    >
+                                        Tier {activeRank.tier.level} · {activeRank.tier.name}
+                                    </Text>
+                                </View>
+                            )}
                         </View>
 
-                        <View style={styles.progressTrack}>
-                            <View
-                                style={[
-                                    styles.progressFill,
-                                    {
-                                        width: `${Math.round(activeRank.progressToNext * 100)}%`,
-                                        backgroundColor: activeRank.tier.color,
-                                    },
-                                ]}
-                            />
-                        </View>
+                        {selectedExercise.rankSlot && (
+                            <>
+                                <View style={styles.progressTrack}>
+                                    <View
+                                        style={[
+                                            styles.progressFill,
+                                            {
+                                                width: `${Math.round(activeRank.progressToNext * 100)}%`,
+                                                backgroundColor: activeRank.tier.color,
+                                            },
+                                        ]}
+                                    />
+                                </View>
 
-                        <View style={styles.progressFooter}>
-                            <Text style={styles.progressText}>
-                                {Math.round(activeRank.progressToNext * 100)}%
-                            </Text>
-                            <Text style={styles.progressText}>
-                                {activeRank.nextTier
-                                    ? `Next: ${activeRank.nextTier.name} (+${activeRank.kgToNextTier} kg 1RM)`
-                                    : 'Max Tier Reached'}
-                            </Text>
-                        </View>
+                                <View style={styles.progressFooter}>
+                                    <Text style={styles.progressText}>
+                                        {Math.round(activeRank.progressToNext * 100)}%
+                                    </Text>
+                                    <Text style={styles.progressText}>
+                                        {activeRank.nextTier
+                                            ? `Next: ${activeRank.nextTier.name} (+${activeRank.kgToNextTier} kg 1RM)`
+                                            : 'Max Tier Reached'}
+                                    </Text>
+                                </View>
+                            </>
+                        )}
                     </View>
                 )}
 
@@ -366,13 +472,13 @@ export function HomeScreen() {
                     <Text style={styles.sectionTitle}>LOG SET</Text>
                     <View style={styles.formRow}>
                         <View style={styles.inputCol}>
-                            <Text style={styles.fieldLabel}>Weight (kg)</Text>
+                            <Text style={styles.fieldLabel}>{weightFieldMeta.label}</Text>
                             <TextInput
                                 style={styles.input}
                                 value={weightInput}
                                 onChangeText={setWeightInput}
                                 keyboardType="decimal-pad"
-                                placeholder="100"
+                                placeholder={weightFieldMeta.placeholder}
                                 placeholderTextColor="#64748B"
                             />
                         </View>
@@ -389,6 +495,13 @@ export function HomeScreen() {
                             />
                         </View>
                     </View>
+
+                    {showHighRepHint && (
+                        <Text style={styles.helperHint}>
+                            Reps above {MAX_EPLEY_RANK_REPS} are capped at{' '}
+                            {MAX_EPLEY_RANK_REPS} in Epley 1RM math.
+                        </Text>
+                    )}
 
                     <Pressable
                         style={[styles.primaryButton, saving && styles.buttonDisabled]}
@@ -415,8 +528,8 @@ export function HomeScreen() {
                                 <View style={{ flex: 1 }}>
                                     <Text style={styles.setExercise}>{set.exerciseName}</Text>
                                     <Text style={styles.setDetails}>
-                                        {set.weightKg} kg × {set.reps} reps · Est. 1RM:{' '}
-                                        {set.estimated1RmKg} kg
+                                        {formatLoggedSetWeight(set)} × {set.reps} reps · Est. 1RM:{' '}
+                                        {set.estimated1RmKg} kg · @ {set.bodyweightKg} kg BW
                                     </Text>
                                 </View>
 
@@ -490,6 +603,26 @@ const styles = StyleSheet.create({
     overallRank: {
         fontSize: 16,
         fontWeight: '800',
+    },
+    overallPatterns: {
+        color: '#94A3B8',
+        fontSize: 11,
+        fontWeight: '600',
+        marginTop: 1,
+    },
+    capBanner: {
+        backgroundColor: '#F59E0B1A',
+        borderWidth: 1,
+        borderColor: '#F59E0B66',
+        borderRadius: 12,
+        paddingHorizontal: 12,
+        paddingVertical: 9,
+    },
+    capBannerText: {
+        color: '#FDE68A',
+        fontSize: 12,
+        fontWeight: '600',
+        lineHeight: 17,
     },
     card: {
         backgroundColor: '#1E293B',
@@ -612,10 +745,16 @@ const styles = StyleSheet.create({
         fontSize: 18,
         fontWeight: '800',
     },
+    exerciseMeta: {
+        color: '#64748B',
+        fontSize: 12,
+        fontWeight: '600',
+        marginTop: 2,
+    },
     rankStats: {
         color: '#94A3B8',
         fontSize: 13,
-        marginTop: 2,
+        marginTop: 4,
     },
     highlightValue: {
         color: '#F8FAFC',
@@ -672,6 +811,10 @@ const styles = StyleSheet.create({
         paddingHorizontal: 12,
         paddingVertical: 10,
         fontSize: 16,
+    },
+    helperHint: {
+        color: '#94A3B8',
+        fontSize: 12,
     },
     primaryButton: {
         backgroundColor: '#67C5AF',
