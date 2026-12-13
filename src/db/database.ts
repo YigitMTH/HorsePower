@@ -1,8 +1,10 @@
 import * as SQLite from 'expo-sqlite';
 import { DEFAULT_EXERCISES } from '../data/rankStandards';
+import { calculateSet1RM } from '../engine/rankEngine';
+import { LoadType } from '../types';
 
 const DB_NAME = 'horsepower.db';
-const CURRENT_DB_VERSION = 2;
+const CURRENT_DB_VERSION = 3;
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let initPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -106,6 +108,43 @@ async function migrateToV2(db: SQLite.SQLiteDatabase): Promise<void> {
     }
 }
 
+/** v3: Sync cached estimated_1rm_kg values with capped Epley & load_type math */
+async function migrateToV3(db: SQLite.SQLiteDatabase): Promise<void> {
+    const rows = await db.getAllAsync<{
+        id: number;
+        weight_kg: number;
+        reps: number;
+        bodyweight_kg: number;
+        estimated_1rm_kg: number;
+        load_type: LoadType;
+    }>(
+        `SELECT
+       ws.id,
+       ws.weight_kg,
+       ws.reps,
+       ws.bodyweight_kg,
+       ws.estimated_1rm_kg,
+       e.load_type
+     FROM workout_sets ws
+     INNER JOIN exercises e ON e.id = ws.exercise_id`,
+    );
+
+    for (const row of rows) {
+        const recalculated1Rm = calculateSet1RM(
+            row.weight_kg,
+            row.reps,
+            row.load_type,
+            row.bodyweight_kg,
+        );
+        if (recalculated1Rm !== row.estimated_1rm_kg) {
+            await db.runAsync(
+                'UPDATE workout_sets SET estimated_1rm_kg = ? WHERE id = ?',
+                [recalculated1Rm, row.id],
+            );
+        }
+    }
+}
+
 async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
     await db.execAsync(`
     PRAGMA journal_mode = WAL;
@@ -130,30 +169,45 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
             await db.execAsync('PRAGMA user_version = 2;');
         });
     }
+
+    if (currentVersion < 3) {
+        await db.withTransactionAsync(async () => {
+            await migrateToV3(db);
+            await db.execAsync('PRAGMA user_version = 3;');
+        });
+    }
 }
 
 async function seedDefaults(db: SQLite.SQLiteDatabase): Promise<void> {
     const now = new Date().toISOString();
 
-    await db.runAsync(
-        `INSERT OR IGNORE INTO user_profile (id, bodyweight_kg, gender, unit, updated_at)
-     VALUES (1, 80, 'male', 'kg', ?)`,
-        [now],
-    );
-
-    for (const exercise of DEFAULT_EXERCISES) {
+    await db.withTransactionAsync(async () => {
         await db.runAsync(
-            `INSERT OR IGNORE INTO exercises (slug, name, muscle_group, load_type, rank_slot, is_custom)
-       VALUES (?, ?, ?, ?, ?, 0)`,
-            [
-                exercise.slug,
-                exercise.name,
-                exercise.muscleGroup,
-                exercise.loadType,
-                exercise.rankSlot,
-            ],
+            `INSERT OR IGNORE INTO user_profile (id, bodyweight_kg, gender, unit, updated_at)
+       VALUES (1, 80, 'male', 'kg', ?)`,
+            [now],
         );
-    }
+
+        for (const exercise of DEFAULT_EXERCISES) {
+            await db.runAsync(
+                `INSERT INTO exercises (slug, name, muscle_group, load_type, rank_slot, is_custom)
+         VALUES (?, ?, ?, ?, ?, 0)
+         ON CONFLICT(slug) DO UPDATE SET
+           name = excluded.name,
+           muscle_group = excluded.muscle_group,
+           load_type = excluded.load_type,
+           rank_slot = excluded.rank_slot
+         WHERE exercises.is_custom = 0`,
+                [
+                    exercise.slug,
+                    exercise.name,
+                    exercise.muscleGroup,
+                    exercise.loadType,
+                    exercise.rankSlot,
+                ],
+            );
+        }
+    });
 }
 
 export async function initDatabase(): Promise<SQLite.SQLiteDatabase> {

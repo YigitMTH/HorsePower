@@ -177,15 +177,15 @@ export async function logWorkoutSet({
 
     const result = await db.runAsync(
         `INSERT INTO workout_sets (
-       exercise_id,
-       weight_kg,
-       reps,
-       bodyweight_kg,
-       estimated_1rm_kg,
-       performed_at,
-       notes
-     )
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            exercise_id,
+            weight_kg,
+            reps,
+            bodyweight_kg,
+            estimated_1rm_kg,
+            performed_at,
+            notes
+        )
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [
             exerciseId,
             weightKg,
@@ -217,9 +217,9 @@ export async function getAllWorkoutSets(
     if (sinceDate) {
         const rows = await db.getAllAsync<WorkoutSetRow>(
             `SELECT id, exercise_id, weight_kg, reps, bodyweight_kg, estimated_1rm_kg, performed_at, notes
-       FROM workout_sets
-       WHERE performed_at >= ?
-       ORDER BY performed_at DESC, id DESC`,
+             FROM workout_sets
+             WHERE performed_at >= ?
+             ORDER BY performed_at DESC, id DESC`,
             [sinceDate],
         );
         return rows.map(mapWorkoutSet);
@@ -240,48 +240,36 @@ export async function getRecentSets(
     const db = await getDatabase();
     const rows = await db.getAllAsync<WorkoutSetWithExerciseRow>(
         `SELECT
-       ws.id,
-       ws.exercise_id,
-       ws.weight_kg,
-       ws.reps,
-       ws.bodyweight_kg,
-       ws.estimated_1rm_kg,
-       ws.performed_at,
-       ws.notes,
-       e.name AS exercise_name,
-       e.slug AS exercise_slug,
-       e.load_type AS exercise_load_type
-     FROM workout_sets ws
-     INNER JOIN exercises e ON e.id = ws.exercise_id
-     ORDER BY ws.performed_at DESC, ws.id DESC
-     LIMIT ?`,
+             ws.id,
+             ws.exercise_id,
+             ws.weight_kg,
+             ws.reps,
+             ws.bodyweight_kg,
+             ws.estimated_1rm_kg,
+             ws.performed_at,
+             ws.notes,
+             e.name AS exercise_name,
+             e.slug AS exercise_slug,
+             e.load_type AS exercise_load_type
+         FROM workout_sets ws
+                  INNER JOIN exercises e ON e.id = ws.exercise_id
+         ORDER BY ws.performed_at DESC, ws.id DESC
+             LIMIT ?`,
         [limit],
     );
 
     return rows.map((row) => ({
         ...mapWorkoutSet(row),
+        estimated1RmKg: calculateSet1RM(
+            row.weight_kg,
+            row.reps,
+            row.exercise_load_type,
+            row.bodyweight_kg,
+        ),
         exerciseName: row.exercise_name,
         exerciseSlug: row.exercise_slug,
         exerciseLoadType: row.exercise_load_type,
     }));
-}
-
-export async function getBest1RmByExercise(): Promise<Record<string, number>> {
-    const db = await getDatabase();
-    const rows = await db.getAllAsync<{ slug: string; best_1rm: number }>(
-        `SELECT
-             e.slug,
-             COALESCE(MAX(ws.estimated_1rm_kg), 0) AS best_1rm
-         FROM exercises e
-                  LEFT JOIN workout_sets ws ON ws.exercise_id = e.id
-         GROUP BY e.id`,
-    );
-
-    const bestMap: Record<string, number> = {};
-    for (const row of rows) {
-        bestMap[row.slug] = row.best_1rm;
-    }
-    return bestMap;
 }
 
 export async function deleteWorkoutSet(id: number): Promise<void> {
