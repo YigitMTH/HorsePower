@@ -1,8 +1,10 @@
-import { calculateEpley1RM } from '../engine/rankEngine';
+import { calculateSet1RM } from '../engine/rankEngine';
 import {
     Exercise,
     Gender,
+    LoadType,
     MuscleGroup,
+    RankSlot,
     UserProfile,
     WeightUnit,
     WorkoutSet,
@@ -22,6 +24,8 @@ interface ExerciseRow {
     slug: string;
     name: string;
     muscle_group: MuscleGroup;
+    load_type: LoadType;
+    rank_slot: RankSlot | null;
     is_custom: number;
 }
 
@@ -30,6 +34,7 @@ interface WorkoutSetRow {
     exercise_id: number;
     weight_kg: number;
     reps: number;
+    bodyweight_kg: number;
     estimated_1rm_kg: number;
     performed_at: string;
     notes: string | null;
@@ -38,11 +43,13 @@ interface WorkoutSetRow {
 interface WorkoutSetWithExerciseRow extends WorkoutSetRow {
     exercise_name: string;
     exercise_slug: string;
+    exercise_load_type: LoadType;
 }
 
 export interface WorkoutSetWithExercise extends WorkoutSet {
     exerciseName: string;
     exerciseSlug: string;
+    exerciseLoadType: LoadType;
 }
 
 function mapProfile(row: UserProfileRow): UserProfile {
@@ -61,6 +68,8 @@ function mapExercise(row: ExerciseRow): Exercise {
         slug: row.slug,
         name: row.name,
         muscleGroup: row.muscle_group,
+        loadType: row.load_type,
+        rankSlot: row.rank_slot,
         isCustom: row.is_custom === 1,
     };
 }
@@ -71,6 +80,7 @@ function mapWorkoutSet(row: WorkoutSetRow): WorkoutSet {
         exerciseId: row.exercise_id,
         weightKg: row.weight_kg,
         reps: row.reps,
+        bodyweightKg: row.bodyweight_kg,
         estimated1RmKg: row.estimated_1rm_kg,
         performedAt: row.performed_at,
         notes: row.notes,
@@ -106,8 +116,8 @@ export async function updateUserProfile({
 
     await db.runAsync(
         `UPDATE user_profile
-     SET bodyweight_kg = ?, gender = ?, unit = ?, updated_at = ?
-     WHERE id = 1`,
+         SET bodyweight_kg = ?, gender = ?, unit = ?, updated_at = ?
+         WHERE id = 1`,
         [bodyweightKg, gender, unit, now],
     );
 
@@ -117,9 +127,9 @@ export async function updateUserProfile({
 export async function getAllExercises(): Promise<Exercise[]> {
     const db = await getDatabase();
     const rows = await db.getAllAsync<ExerciseRow>(
-        `SELECT id, slug, name, muscle_group, is_custom
-     FROM exercises
-     ORDER BY is_custom ASC, id ASC`,
+        `SELECT id, slug, name, muscle_group, load_type, rank_slot, is_custom
+         FROM exercises
+         ORDER BY is_custom ASC, id ASC`,
     );
 
     return rows.map(mapExercise);
@@ -129,6 +139,8 @@ interface LogWorkoutSetParams {
     exerciseId: number;
     weightKg: number;
     reps: number;
+    /** Optional bodyweight snapshot; defaults to current user_profile.bodyweight_kg */
+    bodyweightKg?: number;
     notes?: string | null;
 }
 
@@ -136,16 +148,53 @@ export async function logWorkoutSet({
                                         exerciseId,
                                         weightKg,
                                         reps,
+                                        bodyweightKg,
                                         notes = null,
                                     }: LogWorkoutSetParams): Promise<WorkoutSet> {
     const db = await getDatabase();
-    const estimated1RmKg = calculateEpley1RM(weightKg, reps);
+
+    const exerciseRow = await db.getFirstAsync<{ load_type: LoadType }>(
+        'SELECT load_type FROM exercises WHERE id = ?',
+        [exerciseId],
+    );
+
+    if (!exerciseRow) {
+        throw new Error(`Exercise with id ${exerciseId} was not found.`);
+    }
+
+    const snapshotBodyweightKg =
+        bodyweightKg && bodyweightKg > 0
+            ? bodyweightKg
+            : (await getUserProfile()).bodyweightKg;
+
+    const estimated1RmKg = calculateSet1RM(
+        weightKg,
+        reps,
+        exerciseRow.load_type,
+        snapshotBodyweightKg,
+    );
     const performedAt = new Date().toISOString();
 
     const result = await db.runAsync(
-        `INSERT INTO workout_sets (exercise_id, weight_kg, reps, estimated_1rm_kg, performed_at, notes)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-        [exerciseId, weightKg, reps, estimated1RmKg, performedAt, notes],
+        `INSERT INTO workout_sets (
+       exercise_id,
+       weight_kg,
+       reps,
+       bodyweight_kg,
+       estimated_1rm_kg,
+       performed_at,
+       notes
+     )
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+            exerciseId,
+            weightKg,
+            reps,
+            snapshotBodyweightKg,
+            estimated1RmKg,
+            performedAt,
+            notes,
+        ],
     );
 
     return {
@@ -153,10 +202,36 @@ export async function logWorkoutSet({
         exerciseId,
         weightKg,
         reps,
+        bodyweightKg: snapshotBodyweightKg,
         estimated1RmKg,
         performedAt,
         notes,
     };
+}
+
+export async function getAllWorkoutSets(
+    sinceDate?: string,
+): Promise<WorkoutSet[]> {
+    const db = await getDatabase();
+
+    if (sinceDate) {
+        const rows = await db.getAllAsync<WorkoutSetRow>(
+            `SELECT id, exercise_id, weight_kg, reps, bodyweight_kg, estimated_1rm_kg, performed_at, notes
+       FROM workout_sets
+       WHERE performed_at >= ?
+       ORDER BY performed_at DESC, id DESC`,
+            [sinceDate],
+        );
+        return rows.map(mapWorkoutSet);
+    }
+
+    const rows = await db.getAllAsync<WorkoutSetRow>(
+        `SELECT id, exercise_id, weight_kg, reps, bodyweight_kg, estimated_1rm_kg, performed_at, notes
+         FROM workout_sets
+         ORDER BY performed_at DESC, id DESC`,
+    );
+
+    return rows.map(mapWorkoutSet);
 }
 
 export async function getRecentSets(
@@ -169,11 +244,13 @@ export async function getRecentSets(
        ws.exercise_id,
        ws.weight_kg,
        ws.reps,
+       ws.bodyweight_kg,
        ws.estimated_1rm_kg,
        ws.performed_at,
        ws.notes,
        e.name AS exercise_name,
-       e.slug AS exercise_slug
+       e.slug AS exercise_slug,
+       e.load_type AS exercise_load_type
      FROM workout_sets ws
      INNER JOIN exercises e ON e.id = ws.exercise_id
      ORDER BY ws.performed_at DESC, ws.id DESC
@@ -185,6 +262,7 @@ export async function getRecentSets(
         ...mapWorkoutSet(row),
         exerciseName: row.exercise_name,
         exerciseSlug: row.exercise_slug,
+        exerciseLoadType: row.exercise_load_type,
     }));
 }
 
@@ -192,11 +270,11 @@ export async function getBest1RmByExercise(): Promise<Record<string, number>> {
     const db = await getDatabase();
     const rows = await db.getAllAsync<{ slug: string; best_1rm: number }>(
         `SELECT
-       e.slug,
-       COALESCE(MAX(ws.estimated_1rm_kg), 0) AS best_1rm
-     FROM exercises e
-     LEFT JOIN workout_sets ws ON ws.exercise_id = e.id
-     GROUP BY e.id`,
+             e.slug,
+             COALESCE(MAX(ws.estimated_1rm_kg), 0) AS best_1rm
+         FROM exercises e
+                  LEFT JOIN workout_sets ws ON ws.exercise_id = e.id
+         GROUP BY e.id`,
     );
 
     const bestMap: Record<string, number> = {};
