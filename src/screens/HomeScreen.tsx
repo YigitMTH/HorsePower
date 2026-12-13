@@ -53,7 +53,7 @@ function getWeightInputMeta(loadType: LoadType): {
         case 'dumbbell_single':
             return { label: 'Weight per hand (kg)', placeholder: '25' };
         case 'bodyweight_plus':
-            return { label: 'Added Weight (kg)', placeholder: '0' };
+            return { label: 'Added / Assisted (kg)', placeholder: '0 (or -20)' };
         case 'barbell':
         case 'machine':
         default:
@@ -63,7 +63,9 @@ function getWeightInputMeta(loadType: LoadType): {
 
 function formatLoggedSetWeight(set: WorkoutSetWithExercise): string {
     if (set.exerciseLoadType === 'bodyweight_plus') {
-        return set.weightKg > 0 ? `BW + ${set.weightKg} kg` : 'BW';
+        if (set.weightKg > 0) return `BW + ${set.weightKg} kg`;
+        if (set.weightKg < 0) return `BW - ${Math.abs(set.weightKg)} kg`;
+        return 'BW';
     }
     if (set.exerciseLoadType === 'dumbbell_single') {
         return `${set.weightKg} kg/hand`;
@@ -119,20 +121,16 @@ export function HomeScreen() {
         [exercises, selectedSlug],
     );
 
-    const exerciseRanks = useMemo<Record<string, RankResult>>(() => {
-        if (!profile) return {};
+    const activeRank = useMemo<RankResult | undefined>(() => {
+        if (!profile || !selectedExercise) return undefined;
 
-        const result: Record<string, RankResult> = {};
-        for (const ex of exercises) {
-            result[ex.slug] = calculateBestRankForExercise(
-                ex,
-                allSets,
-                profile.gender,
-                profile.bodyweightKg,
-            );
-        }
-        return result;
-    }, [exercises, allSets, profile]);
+        return calculateBestRankForExercise(
+            selectedExercise,
+            allSets,
+            profile.gender,
+            profile.bodyweightKg,
+        );
+    }, [selectedExercise, allSets, profile]);
 
     const overallRank = useMemo(
         () =>
@@ -144,10 +142,6 @@ export function HomeScreen() {
             }),
         [exercises, allSets, profile],
     );
-
-    const activeRank = selectedExercise
-        ? exerciseRanks[selectedExercise.slug]
-        : undefined;
 
     const weightFieldMeta = selectedExercise
         ? getWeightInputMeta(selectedExercise.loadType)
@@ -168,45 +162,55 @@ export function HomeScreen() {
         }
 
         Keyboard.dismiss();
-        const updated = await updateUserProfile({
-            bodyweightKg: Math.round(parsed * 10) / 10,
-            gender: profile.gender,
-            unit: profile.unit,
-        });
-        setProfile(updated);
-        setBodyweightInput(String(updated.bodyweightKg));
+        try {
+            const updated = await updateUserProfile({
+                bodyweightKg: Math.round(parsed * 10) / 10,
+                gender: profile.gender,
+                unit: profile.unit,
+            });
+            setProfile(updated);
+            setBodyweightInput(String(updated.bodyweightKg));
+        } catch (err) {
+            Alert.alert('Profile Update Failed', String(err));
+        }
     };
 
     const handleSelectGender = async (gender: Gender) => {
         if (!profile || profile.gender === gender) return;
 
-        const updated = await updateUserProfile({
-            bodyweightKg: profile.bodyweightKg,
-            gender,
-            unit: profile.unit,
-        });
-        setProfile(updated);
+        try {
+            const updated = await updateUserProfile({
+                bodyweightKg: profile.bodyweightKg,
+                gender,
+                unit: profile.unit,
+            });
+            setProfile(updated);
+        } catch (err) {
+            Alert.alert('Profile Update Failed', String(err));
+        }
     };
 
     const handleLogSet = async () => {
         if (!selectedExercise || !profile || saving) return;
 
-        const allowsZeroWeight = selectedExercise.loadType === 'bodyweight_plus';
+        const isBodyweightPlus = selectedExercise.loadType === 'bodyweight_plus';
         const weightKg =
-            allowsZeroWeight && weightInput.trim() === ''
+            isBodyweightPlus && weightInput.trim() === ''
                 ? 0
                 : parseDecimal(weightInput);
         const reps = Number.parseInt(repsInput.trim(), 10);
 
-        const isValidWeight = allowsZeroWeight
-            ? Number.isFinite(weightKg) && weightKg >= 0 && weightKg <= 1500
+        const isValidWeight = isBodyweightPlus
+            ? Number.isFinite(weightKg) &&
+            weightKg <= 1500 &&
+            profile.bodyweightKg + weightKg > 0
             : Number.isFinite(weightKg) && weightKg > 0 && weightKg <= 1500;
 
         if (!isValidWeight) {
             Alert.alert(
                 'Invalid Weight',
-                allowsZeroWeight
-                    ? 'Enter added weight in kg (0 for bodyweight only).'
+                isBodyweightPlus
+                    ? 'Enter added or assisted weight in kg (e.g. 0, 10, or -20; total load must stay above 0 kg).'
                     : 'Enter a valid weight in kg.',
             );
             return;
@@ -238,13 +242,26 @@ export function HomeScreen() {
         }
     };
 
-    const handleDeleteSet = async (id: number) => {
-        try {
-            await deleteWorkoutSet(id);
-            await loadData();
-        } catch (err) {
-            Alert.alert('Delete Failed', String(err));
-        }
+    const confirmDeleteSet = (set: WorkoutSetWithExercise) => {
+        Alert.alert(
+            'Delete Set',
+            `Remove ${set.exerciseName} (${formatLoggedSetWeight(set)} × ${set.reps} reps)?`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                        try {
+                            await deleteWorkoutSet(set.id);
+                            await loadData();
+                        } catch (err) {
+                            Alert.alert('Delete Failed', String(err));
+                        }
+                    },
+                },
+            ],
+        );
     };
 
     if (loading || !profile) {
@@ -291,13 +308,13 @@ export function HomeScreen() {
                     </View>
                 </View>
 
-                {overallRank.isCapped && (
+                {overallRank.isCapped && overallRank.nextCapTier && (
                     <View style={styles.capBanner}>
                         <Text style={styles.capBannerText}>
-                            🔒 {overallRank.uncappedRank.name} ready — log{' '}
-                            {overallRank.slotsNeededToUnlock} more movement{' '}
-                            {overallRank.slotsNeededToUnlock === 1 ? 'pattern' : 'patterns'}{' '}
-                            to unlock.
+                            🔒{' '}
+                            {overallRank.nextCapTier.level < overallRank.uncappedRank.level
+                                ? `${overallRank.uncappedRank.name} pace — log ${overallRank.slotsNeededToUnlock} more movement ${overallRank.slotsNeededToUnlock === 1 ? 'pattern' : 'patterns'} to unlock ${overallRank.nextCapTier.name} cap.`
+                                : `${overallRank.nextCapTier.name} ready — log ${overallRank.slotsNeededToUnlock} more movement ${overallRank.slotsNeededToUnlock === 1 ? 'pattern' : 'patterns'} to unlock.`}
                         </Text>
                     </View>
                 )}
@@ -477,7 +494,11 @@ export function HomeScreen() {
                                 style={styles.input}
                                 value={weightInput}
                                 onChangeText={setWeightInput}
-                                keyboardType="decimal-pad"
+                                keyboardType={
+                                    selectedExercise?.loadType === 'bodyweight_plus'
+                                        ? 'numbers-and-punctuation'
+                                        : 'decimal-pad'
+                                }
                                 placeholder={weightFieldMeta.placeholder}
                                 placeholderTextColor="#64748B"
                             />
@@ -535,7 +556,7 @@ export function HomeScreen() {
 
                                 <Pressable
                                     style={styles.deleteButton}
-                                    onPress={() => handleDeleteSet(set.id)}
+                                    onPress={() => confirmDeleteSet(set)}
                                 >
                                     <Text style={styles.deleteButtonText}>✕</Text>
                                 </Pressable>
