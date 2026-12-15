@@ -19,11 +19,54 @@ export type MuscleGroup =
     | 'core'
     | 'full_body';
 
+/** Top-to-bottom anatomical regions rendered on the Body-to-Rank map */
+export type BodyRegion =
+    | 'shoulders'
+    | 'chest'
+    | 'back'
+    | 'arms'
+    | 'core'
+    | 'legs';
+
+/** Detailed front/back muscles for future MuscleWiki-style detailed toggle & heatmaps */
+export type TargetMuscle =
+    | 'chest'
+    | 'front_delts'
+    | 'side_delts'
+    | 'rear_delts'
+    | 'traps'
+    | 'lats'
+    | 'upper_back'
+    | 'lower_back'
+    | 'biceps'
+    | 'triceps'
+    | 'forearms'
+    | 'abs'
+    | 'quads'
+    | 'hamstrings'
+    | 'glutes'
+    | 'calves';
+
 export type LoadType =
     | 'barbell'
     | 'dumbbell_single'
     | 'bodyweight_plus'
     | 'machine';
+
+export type TrackingMode = 'weight_reps' | 'duration';
+
+export type ExerciseTag =
+    | 'push'
+    | 'pull'
+    | 'compound'
+    | 'isolation'
+    | 'barbell'
+    | 'dumbbell'
+    | 'bodyweight'
+    | 'machine'
+    | 'cable'
+    | 'cardio'
+    | 'recovery';
 
 export type RankSlot =
     | 'horizontal_push'
@@ -70,22 +113,63 @@ export interface Exercise {
     name: string;
     muscleGroup: MuscleGroup;
     loadType: LoadType;
-    /** Null for isolation / unranked exercises (tracked for PR & volume only) */
+    trackingMode: TrackingMode;
+    /** Null for isolation / cardio / recovery / unranked exercises (PR & volume only) */
     rankSlot: RankSlot | null;
+    tags: ExerciseTag[];
+    /** Primary anatomical muscles targeted (powers Body Map & future detailed view) */
+    targetMuscles: TargetMuscle[];
     isCustom: boolean;
+    isArchived: boolean;
 }
 
 export interface WorkoutSet {
     id: number;
     exerciseId: number;
-    /** Logged weight (barbell/machine total, single dumbbell weight, or added/assisted weight for bodyweight_plus) */
+    /** Logged weight (barbell/machine total, single dumbbell, or added/assisted weight for bodyweight_plus) */
     weightKg: number;
     reps: number;
+    /** Set duration in seconds for isometric holds & cardio (null for rep-based sets) */
+    durationSeconds: number | null;
     /** Snapshot of user's bodyweight when this set was logged */
     bodyweightKg: number;
     estimated1RmKg: number;
     performedAt: string;
     notes?: string | null;
+}
+
+export interface BodyMetric {
+    id: number;
+    /** YYYY-MM-DD local calendar key (unique per day) */
+    dateKey: string;
+    weightKg: number;
+    recordedAt: string;
+    notes?: string | null;
+}
+
+export interface WorkoutTemplate {
+    id: number;
+    name: string;
+    /** 0 = Mon .. 6 = Sun, or null for unscheduled template */
+    dayOfWeek: number | null;
+    isRestDay: boolean;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface TemplateExercise {
+    id: number;
+    templateId: number;
+    exerciseId: number;
+    sortOrder: number;
+    targetSets: number;
+    /** Supports ranges like "8-12" or durations like "60s" */
+    targetReps: string;
+    restSeconds: number | null;
+}
+
+export interface WorkoutTemplateWithExercises extends WorkoutTemplate {
+    exercises: TemplateExercise[];
 }
 
 export interface RankResult {
@@ -107,6 +191,16 @@ export interface SlotRankSummary {
     exerciseSlug: string;
     exerciseName: string;
     rank: RankResult;
+}
+
+export interface BodyRegionRankSummary {
+    region: BodyRegion;
+    label: string;
+    isLogged: boolean;
+    exerciseId: number | null;
+    exerciseSlug: string | null;
+    exerciseName: string | null;
+    rank: RankResult | null;
 }
 
 export interface OverallRankResult {

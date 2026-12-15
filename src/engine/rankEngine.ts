@@ -1,4 +1,9 @@
 import {
+    BODY_REGION_LABELS,
+    BODY_REGION_ORDER,
+    SUPPLEMENTAL_EXERCISE_STANDARDS,
+} from '../data/exerciseAnatomy';
+import {
     ALL_RANK_SLOTS,
     EXERCISE_STANDARDS,
     FALLBACK_BODYWEIGHT_STANDARD,
@@ -8,6 +13,8 @@ import {
     RANK_TIERS,
 } from '../data/rankStandards';
 import {
+    BodyRegion,
+    BodyRegionRankSummary,
     Exercise,
     ExerciseStandard,
     Gender,
@@ -97,6 +104,9 @@ export function getExerciseStandard(
 ): ExerciseStandard {
     if (EXERCISE_STANDARDS[exerciseSlug]) {
         return EXERCISE_STANDARDS[exerciseSlug];
+    }
+    if (SUPPLEMENTAL_EXERCISE_STANDARDS[exerciseSlug]) {
+        return SUPPLEMENTAL_EXERCISE_STANDARDS[exerciseSlug];
     }
     if (loadType === 'bodyweight_plus') {
         return FALLBACK_BODYWEIGHT_STANDARD;
@@ -235,9 +245,8 @@ export function calculateRankFromSet({
 }
 
 /**
- * Finds the best rank achieved for a single exercise across its logged sets,
- * evaluating each set against its historical bodyweight snapshot while targeting
- * kgToNextTier against the user's current bodyweight.
+ * Finds the best rank achieved for a single exercise across its logged sets.
+ * Duration-based exercises (plank, cardio, holds) bypass Epley 1RM math entirely.
  */
 export function calculateBestRankForExercise(
     exercise: Exercise,
@@ -246,10 +255,21 @@ export function calculateBestRankForExercise(
     currentBodyweightKg: number,
     options?: RankCalculationOptions,
 ): RankResult {
+    if (exercise.trackingMode === 'duration') {
+        return calculateRankFrom1RM({
+            exerciseSlug: exercise.slug,
+            estimated1RmKg: 0,
+            bodyweightKg: currentBodyweightKg,
+            targetBodyweightKg: currentBodyweightKg,
+            gender,
+            loadType: exercise.loadType,
+        });
+    }
+
     let bestRank: RankResult | null = null;
 
     for (const set of sets) {
-        if (set.exerciseId !== exercise.id) {
+        if (set.exerciseId !== exercise.id || set.reps <= 0) {
             continue;
         }
         if (options?.sinceDate && !isOnOrAfter(set.performedAt, options.sinceDate)) {
@@ -330,7 +350,7 @@ interface CalculateOverallRankParams {
 
 /**
  * Computes overall HorsePower rank across the 5 core movement patterns (rank_slot).
- * - Isolation / unranked exercises (rankSlot === null) are excluded.
+ * - Isolation / unranked / duration exercises are strictly excluded.
  * - Multiple variations in the same slot compete by clamped continuousScore.
  * - Applies a graduated balance cap based on distinct filled patterns.
  */
@@ -343,6 +363,9 @@ export function calculateOverallRank({
                                      }: CalculateOverallRankParams): OverallRankResult {
     const setsByExercise = new Map<number, WorkoutSet[]>();
     for (const set of sets) {
+        if (set.reps <= 0) {
+            continue;
+        }
         if (options?.sinceDate && !isOnOrAfter(set.performedAt, options.sinceDate)) {
             continue;
         }
@@ -357,7 +380,7 @@ export function calculateOverallRank({
     const bestBySlot = new Map<string, SlotRankSummary>();
 
     for (const exercise of exercises) {
-        if (!exercise.rankSlot) {
+        if (!exercise.rankSlot || exercise.trackingMode === 'duration') {
             continue;
         }
         const exerciseSets = setsByExercise.get(exercise.id);
@@ -468,4 +491,68 @@ export function calculateOverallRank({
         slotsNeededToUnlock,
         slotBreakdown,
     };
+}
+
+/**
+ * Computes head-to-toe Body Region ranks (Shoulders -> Chest -> Back -> Arms -> Core -> Legs)
+ * for the Body-to-Rank silhouette using precomputed per-exercise ranks.
+ */
+export function calculateBodyRegionRanks(
+    exercises: Exercise[],
+    exerciseRanks: Record<string, RankResult>,
+): BodyRegionRankSummary[] {
+    const bestByRegion = new Map<
+        BodyRegion,
+        { exercise: Exercise; rank: RankResult }
+    >();
+
+    for (const exercise of exercises) {
+        if (
+            exercise.muscleGroup === 'full_body' ||
+            exercise.trackingMode === 'duration'
+        ) {
+            continue;
+        }
+
+        const region = exercise.muscleGroup as BodyRegion;
+        const rank = exerciseRanks[exercise.slug];
+        if (!rank || rank.estimated1RmKg <= 0) {
+            continue;
+        }
+
+        const current = bestByRegion.get(region);
+        if (
+            !current ||
+            rank.continuousScore > current.rank.continuousScore ||
+            (rank.continuousScore === current.rank.continuousScore &&
+                rank.bodyweightRatio > current.rank.bodyweightRatio)
+        ) {
+            bestByRegion.set(region, { exercise, rank });
+        }
+    }
+
+    return BODY_REGION_ORDER.map((region) => {
+        const match = bestByRegion.get(region);
+        if (!match) {
+            return {
+                region,
+                label: BODY_REGION_LABELS[region],
+                isLogged: false,
+                exerciseId: null,
+                exerciseSlug: null,
+                exerciseName: null,
+                rank: null,
+            };
+        }
+
+        return {
+            region,
+            label: BODY_REGION_LABELS[region],
+            isLogged: true,
+            exerciseId: match.exercise.id,
+            exerciseSlug: match.exercise.slug,
+            exerciseName: match.exercise.name,
+            rank: match.rank,
+        };
+    });
 }
