@@ -1,6 +1,6 @@
+import { Ionicons } from '@expo/vector-icons';
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import React, { useEffect, useMemo, useState } from 'react';
-import { RootTabParamList } from '../navigation/types';
 import {
     Alert,
     Keyboard,
@@ -11,19 +11,38 @@ import {
     TextInput,
     View,
 } from 'react-native';
+import { ExercisePickerModal } from '../components/ExercisePickerModal';
 import { ScreenShell } from '../components/ScreenShell';
 import { useRestTimerControls } from '../context/RestTimerContext';
 import {
     LOAD_TYPE_LABELS,
     MAX_EPLEY_RANK_REPS,
+    MUSCLE_GROUP_LABELS,
     RANK_SLOT_LABELS,
 } from '../data/rankStandards';
 import { WorkoutSetWithExercise } from '../db/repositories';
 import { useDockInset } from '../hooks/useDockInset';
+import { RootTabParamList } from '../navigation/types';
 import { useWorkoutStore } from '../store/useWorkoutStore';
-import { LoadType } from '../types';
+import { Exercise, LoadType, WeightUnit } from '../types';
+import {
+    formatDuration,
+    formatWeight,
+    toCanonicalKg,
+    toDisplayWeight,
+} from '../utils/units';
 
 const REST_PRESETS = [60, 90, 120, 180];
+const DURATION_QUICK_PRESETS = [
+    { label: '30s', mins: 0, secs: 30 },
+    { label: '60s', mins: 1, secs: 0 },
+    { label: '90s', mins: 1, secs: 30 },
+    { label: '5m', mins: 5, secs: 0 },
+    { label: '15m', mins: 15, secs: 0 },
+    { label: '30m', mins: 30, secs: 0 },
+];
+
+type Props = BottomTabScreenProps<RootTabParamList, 'Log'>;
 
 function parseDecimal(raw: string): number {
     const normalized = raw.trim().replace(',', '.');
@@ -33,44 +52,74 @@ function parseDecimal(raw: string): number {
 function getWeightInputMeta(
     loadType: LoadType,
     isAssisted: boolean,
+    unit: WeightUnit,
 ): { label: string; placeholder: string } {
     switch (loadType) {
         case 'dumbbell_single':
-            return { label: 'Weight per hand (kg)', placeholder: '25' };
+            return {
+                label: `Weight per hand (${unit})`,
+                placeholder: unit === 'lb' ? '55' : '25',
+            };
         case 'bodyweight_plus':
             return isAssisted
-                ? { label: 'Assisted Weight (kg)', placeholder: '20' }
-                : { label: 'Added Weight (kg)', placeholder: '0' };
+                ? {
+                    label: `Assisted Weight (${unit})`,
+                    placeholder: unit === 'lb' ? '45' : '20',
+                }
+                : { label: `Added Weight (${unit})`, placeholder: '0' };
         case 'barbell':
         case 'machine':
         default:
-            return { label: 'Weight (kg)', placeholder: '100' };
+            return {
+                label: `Weight (${unit})`,
+                placeholder: unit === 'lb' ? '225' : '100',
+            };
     }
 }
 
-function formatLoggedSetWeight(set: WorkoutSetWithExercise): string {
+function formatLoggedSetWeight(
+    set: WorkoutSetWithExercise,
+    unit: WeightUnit,
+): string {
     if (set.exerciseLoadType === 'bodyweight_plus') {
-        if (set.weightKg > 0) return `BW + ${set.weightKg} kg`;
-        if (set.weightKg < 0) return `BW - ${Math.abs(set.weightKg)} kg`;
+        if (set.weightKg > 0) return `BW + ${formatWeight(set.weightKg, unit)}`;
+        if (set.weightKg < 0)
+            return `BW - ${formatWeight(Math.abs(set.weightKg), unit)}`;
         return 'BW';
     }
     if (set.exerciseLoadType === 'dumbbell_single') {
-        return `${set.weightKg} kg/hand`;
+        return `${toDisplayWeight(set.weightKg, unit)} ${unit}/hand`;
     }
-    return `${set.weightKg} kg`;
+    return formatWeight(set.weightKg, unit);
 }
 
 function formatReps(reps: number): string {
     return reps === 1 ? '1 rep' : `${reps} reps`;
 }
 
-type Props = BottomTabScreenProps<RootTabParamList, 'Log'>;
+function formatRecentSetSummary(
+    set: WorkoutSetWithExercise,
+    unit: WeightUnit,
+): string {
+    if (set.exerciseTrackingMode === 'duration' || set.durationSeconds !== null) {
+        const durText = formatDuration(set.durationSeconds ?? 0);
+        const addedText =
+            set.weightKg > 0 ? ` · +${formatWeight(set.weightKg, unit)}` : '';
+        return `${durText}${addedText} · Timed`;
+    }
+
+    return `${formatLoggedSetWeight(set, unit)} × ${formatReps(set.reps)} · Est. 1RM: ${formatWeight(set.estimated1RmKg, unit)} · @ ${formatWeight(set.bodyweightKg, unit)} BW`;
+}
 
 export function LogScreen({ route }: Props) {
     const profile = useWorkoutStore((s) => s.profile);
     const exercises = useWorkoutStore((s) => s.exercises);
     const recentSets = useWorkoutStore((s) => s.recentSets);
+    const setsByExercise = useWorkoutStore((s) => s.setsByExercise);
     const exerciseRanks = useWorkoutStore((s) => s.exerciseRanks);
+    const bestDurationByExercise = useWorkoutStore(
+        (s) => s.bestDurationByExercise,
+    );
     const overallRank = useWorkoutStore((s) => s.overallRank);
     const logSet = useWorkoutStore((s) => s.logSet);
     const deleteSet = useWorkoutStore((s) => s.deleteSet);
@@ -78,11 +127,24 @@ export function LogScreen({ route }: Props) {
     const { startTimer } = useRestTimerControls();
     const { contentBottomPadding } = useDockInset();
 
+    const unit: WeightUnit = profile?.unit ?? 'kg';
+
     const [selectedSlug, setSelectedSlug] = useState<string>('bench-press');
+    const [pickerVisible, setPickerVisible] = useState<boolean>(false);
+
+    // Weight × Reps form state
     const [weightInput, setWeightInput] = useState<string>('');
     const [repsInput, setRepsInput] = useState<string>('');
     const [isAssisted, setIsAssisted] = useState<boolean>(false);
+
+    // Duration form state
+    const [minutesInput, setMinutesInput] = useState<string>('');
+    const [secondsInput, setSecondsInput] = useState<string>('');
+    const [addedDurationWeightInput, setAddedDurationWeightInput] =
+        useState<string>('');
+
     const [saving, setSaving] = useState<boolean>(false);
+
     useEffect(() => {
         const incomingSlug = route.params?.exerciseSlug;
         if (incomingSlug) {
@@ -92,53 +154,194 @@ export function LogScreen({ route }: Props) {
     }, [route.params?.exerciseSlug, route.params?.ts]);
 
     const selectedExercise = useMemo(
-        () => exercises.find((e) => e.slug === selectedSlug) ?? exercises[0] ?? null,
+        () =>
+            exercises.find((e) => e.slug === selectedSlug) ??
+            exercises[0] ??
+            null,
         [exercises, selectedSlug],
     );
+
+    // Compact quick-switch strip: active exercise pinned first, then recent & same-region lifts
+    const quickExercises = useMemo(() => {
+        if (!selectedExercise) return [];
+        const picked: Exercise[] = [selectedExercise];
+        const seen = new Set<string>([selectedExercise.slug]);
+
+        const bySlug = new Map<string, Exercise>();
+        for (const ex of exercises) {
+            bySlug.set(ex.slug, ex);
+        }
+
+        for (const recent of recentSets) {
+            if (picked.length >= 8) break;
+            if (!seen.has(recent.exerciseSlug)) {
+                const match = bySlug.get(recent.exerciseSlug);
+                if (match) {
+                    picked.push(match);
+                    seen.add(match.slug);
+                }
+            }
+        }
+
+        for (const ex of exercises) {
+            if (picked.length >= 8) break;
+            if (
+                ex.muscleGroup === selectedExercise.muscleGroup &&
+                !seen.has(ex.slug)
+            ) {
+                picked.push(ex);
+                seen.add(ex.slug);
+            }
+        }
+
+        for (const ex of exercises) {
+            if (picked.length >= 8) break;
+            if (!seen.has(ex.slug)) {
+                picked.push(ex);
+                seen.add(ex.slug);
+            }
+        }
+
+        return picked;
+    }, [exercises, recentSets, selectedExercise]);
 
     const activeRank = selectedExercise
         ? exerciseRanks[selectedExercise.slug]
         : undefined;
-
+    const isDurationMode = selectedExercise?.trackingMode === 'duration';
+    const isCardioExercise =
+        selectedExercise?.tags.includes('cardio') ?? false;
     const isBodyweightPlus = selectedExercise?.loadType === 'bodyweight_plus';
 
+    const activeExerciseSets = selectedExercise
+        ? setsByExercise.get(selectedExercise.id) ?? []
+        : [];
+    const bestDurationSecs = selectedExercise
+        ? bestDurationByExercise[selectedExercise.slug] ?? 0
+        : 0;
+
     const weightFieldMeta = selectedExercise
-        ? getWeightInputMeta(selectedExercise.loadType, isAssisted)
-        : { label: 'Weight (kg)', placeholder: '100' };
+        ? getWeightInputMeta(selectedExercise.loadType, isAssisted, unit)
+        : { label: `Weight (${unit})`, placeholder: '100' };
 
     const parsedRepsPreview = Number.parseInt(repsInput.trim(), 10);
     const showHighRepHint =
+        !isDurationMode &&
         Number.isInteger(parsedRepsPreview) &&
         parsedRepsPreview > MAX_EPLEY_RANK_REPS;
 
-    const handleLogSet = async () => {
+    const selectExercise = (exercise: Exercise) => {
+        setSelectedSlug(exercise.slug);
+        setIsAssisted(false);
+    };
+
+    const handleLogDurationSet = async () => {
         if (!selectedExercise || !profile || saving) return;
 
-        const rawWeight =
+        const mins =
+            minutesInput.trim() === ''
+                ? 0
+                : Number.parseInt(minutesInput.trim(), 10);
+        const secs =
+            secondsInput.trim() === ''
+                ? 0
+                : Number.parseInt(secondsInput.trim(), 10);
+
+        if (
+            !Number.isInteger(mins) ||
+            !Number.isInteger(secs) ||
+            mins < 0 ||
+            secs < 0
+        ) {
+            Alert.alert(
+                'Invalid Duration',
+                'Enter whole numbers for minutes and seconds.',
+            );
+            return;
+        }
+
+        const totalSeconds = mins * 60 + secs;
+        if (totalSeconds <= 0 || totalSeconds > 86400) {
+            Alert.alert(
+                'Invalid Duration',
+                'Enter a duration between 1 second and 24 hours.',
+            );
+            return;
+        }
+
+        let addedWeightKg = 0;
+        if (!isCardioExercise && addedDurationWeightInput.trim() !== '') {
+            const parsedAdded = parseDecimal(addedDurationWeightInput);
+            if (!Number.isFinite(parsedAdded) || parsedAdded < 0) {
+                Alert.alert(
+                    'Invalid Added Weight',
+                    `Enter a non-negative weight in ${unit}.`,
+                );
+                return;
+            }
+            addedWeightKg = toCanonicalKg(parsedAdded, unit);
+            if (addedWeightKg > 500) {
+                Alert.alert(
+                    'Invalid Added Weight',
+                    'Added weight looks too high.',
+                );
+                return;
+            }
+        }
+
+        setSaving(true);
+        Keyboard.dismiss();
+
+        try {
+            await logSet({
+                exerciseId: selectedExercise.id,
+                weightKg: addedWeightKg,
+                reps: 0,
+                durationSeconds: totalSeconds,
+            });
+            setMinutesInput('');
+            setSecondsInput('');
+            setAddedDurationWeightInput('');
+        } catch (err) {
+            Alert.alert('Save Failed', String(err));
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleLogStrengthSet = async () => {
+        if (!selectedExercise || !profile || saving) return;
+
+        const rawDisplayWeight =
             isBodyweightPlus && weightInput.trim() === ''
                 ? 0
                 : parseDecimal(weightInput);
         const reps = Number.parseInt(repsInput.trim(), 10);
 
+        if (!Number.isFinite(rawDisplayWeight)) {
+            Alert.alert('Invalid Weight', `Enter a valid weight in ${unit}.`);
+            return;
+        }
+
+        const canonicalAbsKg = toCanonicalKg(Math.abs(rawDisplayWeight), unit);
         const signedWeightKg = isBodyweightPlus
             ? isAssisted
-                ? -Math.abs(rawWeight)
-                : Math.abs(rawWeight)
-            : rawWeight;
+                ? -canonicalAbsKg
+                : canonicalAbsKg
+            : toCanonicalKg(rawDisplayWeight, unit);
 
         const isValidWeight = isBodyweightPlus
-            ? Number.isFinite(rawWeight) &&
-            rawWeight >= 0 &&
-            rawWeight <= 1500 &&
+            ? rawDisplayWeight >= 0 &&
+            canonicalAbsKg <= 1500 &&
             profile.bodyweightKg + signedWeightKg > 0
-            : Number.isFinite(rawWeight) && rawWeight > 0 && rawWeight <= 1500;
+            : rawDisplayWeight > 0 && signedWeightKg <= 1500;
 
         if (!isValidWeight) {
             Alert.alert(
                 'Invalid Weight',
                 isBodyweightPlus
-                    ? 'Enter a non-negative kg value (total load after assistance must stay above 0 kg).'
-                    : 'Enter a valid weight in kg.',
+                    ? `Enter a non-negative ${unit} value (total load after assistance must stay above 0).`
+                    : `Enter a valid weight in ${unit}.`,
             );
             return;
         }
@@ -168,24 +371,26 @@ export function LogScreen({ route }: Props) {
     };
 
     const confirmDeleteSet = (set: WorkoutSetWithExercise) => {
-        Alert.alert(
-            'Delete Set',
-            `Remove ${set.exerciseName} (${formatLoggedSetWeight(set)} × ${formatReps(set.reps)})?`,
-            [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                    text: 'Delete',
-                    style: 'destructive',
-                    onPress: async () => {
-                        try {
-                            await deleteSet(set.id);
-                        } catch (err) {
-                            Alert.alert('Delete Failed', String(err));
-                        }
-                    },
+        const preview =
+            set.exerciseTrackingMode === 'duration' ||
+            set.durationSeconds !== null
+                ? formatDuration(set.durationSeconds ?? 0)
+                : `${formatLoggedSetWeight(set, unit)} × ${formatReps(set.reps)}`;
+
+        Alert.alert('Delete Set', `Remove ${set.exerciseName} (${preview})?`, [
+            { text: 'Cancel', style: 'cancel' },
+            {
+                text: 'Delete',
+                style: 'destructive',
+                onPress: async () => {
+                    try {
+                        await deleteSet(set.id);
+                    } catch (err) {
+                        Alert.alert('Delete Failed', String(err));
+                    }
                 },
-            ],
-        );
+            },
+        ]);
     };
 
     return (
@@ -202,7 +407,9 @@ export function LogScreen({ route }: Props) {
                     <View>
                         <Text style={styles.appTitle}>HorsePower</Text>
                         <Text style={styles.subtitle}>
-                            {profile ? `${profile.bodyweightKg} kg BW` : 'Offline Tracker'}
+                            {profile
+                                ? `${formatWeight(profile.bodyweightKg, unit)} BW`
+                                : 'Offline Tracker'}
                         </Text>
                     </View>
 
@@ -223,8 +430,8 @@ export function LogScreen({ route }: Props) {
                             {overallRank.effectiveRank.name}
                         </Text>
                         <Text style={styles.overallPatterns}>
-                            {overallRank.filledSlotsCount}/{overallRank.totalSlotsCount}{' '}
-                            patterns
+                            {overallRank.filledSlotsCount}/
+                            {overallRank.totalSlotsCount} patterns
                         </Text>
                     </View>
                 </View>
@@ -233,45 +440,82 @@ export function LogScreen({ route }: Props) {
                     <View style={styles.capBanner}>
                         <Text style={styles.capBannerText}>
                             🔒{' '}
-                            {overallRank.nextCapTier.level < overallRank.uncappedRank.level
+                            {overallRank.nextCapTier.level <
+                            overallRank.uncappedRank.level
                                 ? `${overallRank.uncappedRank.name} pace — log ${overallRank.slotsNeededToUnlock} more movement ${overallRank.slotsNeededToUnlock === 1 ? 'pattern' : 'patterns'} to unlock ${overallRank.nextCapTier.name} cap.`
                                 : `${overallRank.nextCapTier.name} ready — log ${overallRank.slotsNeededToUnlock} more movement ${overallRank.slotsNeededToUnlock === 1 ? 'pattern' : 'patterns'} to unlock.`}
                         </Text>
                     </View>
                 )}
 
-                {/* Exercise Selector */}
-                <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.chipList}
-                >
-                    {exercises.map((exercise) => {
-                        const isActive = exercise.slug === selectedExercise?.slug;
-                        return (
-                            <Pressable
-                                key={exercise.id}
-                                style={[styles.chip, isActive && styles.chipActive]}
-                                onPress={() => {
-                                    setSelectedSlug(exercise.slug);
-                                    setIsAssisted(false);
-                                }}
-                            >
-                                <Text
-                                    style={[
-                                        styles.chipText,
-                                        isActive && styles.chipTextActive,
-                                    ]}
-                                >
-                                    {exercise.name}
+                {/* Exercise Selector Trigger + Compact Quick-Switch Strip */}
+                <View style={styles.selectorGroup}>
+                    <Pressable
+                        style={styles.browseBar}
+                        onPress={() => setPickerVisible(true)}
+                    >
+                        <View style={styles.browseLeft}>
+                            <Ionicons
+                                name="search"
+                                size={17}
+                                color="#67C5AF"
+                            />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.browseOverline}>
+                                    EXERCISE LIBRARY ({exercises.length})
                                 </Text>
-                            </Pressable>
-                        );
-                    })}
-                </ScrollView>
+                                <Text
+                                    style={styles.browseSelected}
+                                    numberOfLines={1}
+                                >
+                                    {selectedExercise?.name ?? 'Choose exercise'}
+                                </Text>
+                            </View>
+                        </View>
 
-                {/* Active Exercise Rank Card */}
-                {selectedExercise && activeRank && (
+                        <View style={styles.browsePill}>
+                            <Text style={styles.browsePillText}>Browse</Text>
+                            <Ionicons
+                                name="chevron-down"
+                                size={14}
+                                color="#67C5AF"
+                            />
+                        </View>
+                    </Pressable>
+
+                    <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.chipList}
+                    >
+                        {quickExercises.map((exercise) => {
+                            const isActive =
+                                exercise.slug === selectedExercise?.slug;
+                            return (
+                                <Pressable
+                                    key={exercise.id}
+                                    style={[
+                                        styles.chip,
+                                        isActive && styles.chipActive,
+                                    ]}
+                                    onPress={() => selectExercise(exercise)}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.chipText,
+                                            isActive && styles.chipTextActive,
+                                        ]}
+                                    >
+                                        {exercise.name}
+                                    </Text>
+                                </Pressable>
+                            );
+                        })}
+                    </ScrollView>
+                </View>
+
+                {/* Active Exercise Card (Strength Rank vs. Duration PR) */}
+                {selectedExercise && isDurationMode ? (
                     <View style={styles.card}>
                         <View style={styles.rankHeader}>
                             <View style={{ flex: 1 }}>
@@ -279,91 +523,158 @@ export function LogScreen({ route }: Props) {
                                     {selectedExercise.name}
                                 </Text>
                                 <Text style={styles.exerciseMeta}>
-                                    {selectedExercise.rankSlot
-                                        ? RANK_SLOT_LABELS[selectedExercise.rankSlot]
-                                        : 'Unranked (PR only)'}{' '}
-                                    · {LOAD_TYPE_LABELS[selectedExercise.loadType]}
+                                    {
+                                        MUSCLE_GROUP_LABELS[
+                                            selectedExercise.muscleGroup
+                                            ]
+                                    }{' '}
+                                    · Timed Conditioning (Unranked)
                                 </Text>
                                 <Text style={styles.rankStats}>
-                                    Best Est. 1RM:{' '}
+                                    Best Duration:{' '}
                                     <Text style={styles.highlightValue}>
-                                        {activeRank.estimated1RmKg} kg
+                                        {bestDurationSecs > 0
+                                            ? formatDuration(bestDurationSecs)
+                                            : '—'}
                                     </Text>{' '}
-                                    ({activeRank.bodyweightRatio}x BW)
+                                    · {activeExerciseSets.length}{' '}
+                                    {activeExerciseSets.length === 1
+                                        ? 'entry'
+                                        : 'entries'}
                                 </Text>
                             </View>
 
-                            {selectedExercise.rankSlot && (
-                                <View
-                                    style={[
-                                        styles.tierPill,
+                            <View style={styles.durationBadge}>
+                                <Ionicons
+                                    name="time-outline"
+                                    size={14}
+                                    color="#60A5FA"
+                                />
+                                <Text style={styles.durationBadgeText}>
+                                    Duration
+                                </Text>
+                            </View>
+                        </View>
+                    </View>
+                ) : (
+                    selectedExercise &&
+                    activeRank && (
+                        <View style={styles.card}>
+                            <View style={styles.rankHeader}>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.exerciseTitle}>
+                                        {selectedExercise.name}
+                                    </Text>
+                                    <Text style={styles.exerciseMeta}>
+                                        {selectedExercise.rankSlot
+                                            ? RANK_SLOT_LABELS[
+                                                selectedExercise.rankSlot
+                                                ]
+                                            : `${MUSCLE_GROUP_LABELS[selectedExercise.muscleGroup]} · Unranked (PR only)`}{' '}
+                                        ·{' '}
                                         {
-                                            backgroundColor: `${activeRank.tier.color}22`,
-                                            borderColor: activeRank.tier.color,
-                                        },
-                                    ]}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.tierPillText,
-                                            { color: activeRank.tier.color },
-                                        ]}
-                                    >
-                                        Tier {activeRank.tier.level} · {activeRank.tier.name}
+                                            LOAD_TYPE_LABELS[
+                                                selectedExercise.loadType
+                                                ]
+                                        }
+                                    </Text>
+                                    <Text style={styles.rankStats}>
+                                        Best Est. 1RM:{' '}
+                                        <Text style={styles.highlightValue}>
+                                            {formatWeight(
+                                                activeRank.estimated1RmKg,
+                                                unit,
+                                            )}
+                                        </Text>{' '}
+                                        ({activeRank.bodyweightRatio}x BW)
                                     </Text>
                                 </View>
-                            )}
-                        </View>
 
-                        {selectedExercise.rankSlot && (
-                            <>
-                                <View style={styles.progressTrack}>
+                                {selectedExercise.rankSlot && (
                                     <View
                                         style={[
-                                            styles.progressFill,
+                                            styles.tierPill,
                                             {
-                                                width: `${Math.round(activeRank.progressToNext * 100)}%`,
-                                                backgroundColor: activeRank.tier.color,
+                                                backgroundColor: `${activeRank.tier.color}22`,
+                                                borderColor:
+                                                activeRank.tier.color,
                                             },
                                         ]}
-                                    />
-                                </View>
+                                    >
+                                        <Text
+                                            style={[
+                                                styles.tierPillText,
+                                                {
+                                                    color: activeRank.tier
+                                                        .color,
+                                                },
+                                            ]}
+                                        >
+                                            Tier {activeRank.tier.level} ·{' '}
+                                            {activeRank.tier.name}
+                                        </Text>
+                                    </View>
+                                )}
+                            </View>
 
-                                <View style={styles.progressFooter}>
-                                    <Text style={styles.progressText}>
-                                        {Math.round(activeRank.progressToNext * 100)}%
-                                    </Text>
-                                    <Text style={styles.progressText}>
-                                        {activeRank.nextTier
-                                            ? activeRank.kgToNextTier > 0
-                                                ? `Next: ${activeRank.nextTier.name} (+${activeRank.kgToNextTier} kg 1RM)`
-                                                : `At ${profile?.bodyweightKg ?? 80} kg BW, log a set to promote`
-                                            : 'Max Tier Reached'}
-                                    </Text>
-                                </View>
-                            </>
-                        )}
-                    </View>
+                            {selectedExercise.rankSlot && (
+                                <>
+                                    <View style={styles.progressTrack}>
+                                        <View
+                                            style={[
+                                                styles.progressFill,
+                                                {
+                                                    width: `${Math.round(activeRank.progressToNext * 100)}%`,
+                                                    backgroundColor:
+                                                    activeRank.tier.color,
+                                                },
+                                            ]}
+                                        />
+                                    </View>
+
+                                    <View style={styles.progressFooter}>
+                                        <Text style={styles.progressText}>
+                                            {Math.round(
+                                                activeRank.progressToNext * 100,
+                                            )}
+                                            %
+                                        </Text>
+                                        <Text style={styles.progressText}>
+                                            {activeRank.nextTier
+                                                ? activeRank.kgToNextTier > 0
+                                                    ? `Next: ${activeRank.nextTier.name} (+${formatWeight(activeRank.kgToNextTier, unit)} 1RM)`
+                                                    : `At ${formatWeight(profile?.bodyweightKg ?? 80, unit)} BW, log a set to promote`
+                                                : 'Max Tier Reached'}
+                                        </Text>
+                                    </View>
+                                </>
+                            )}
+                        </View>
+                    )
                 )}
 
-                {/* Log Set Form */}
+                {/* Log Set Form (Duration vs. Weight × Reps) */}
                 <View style={styles.card}>
                     <View style={styles.sectionHeaderRow}>
-                        <Text style={styles.sectionTitle}>LOG SET</Text>
+                        <Text style={styles.sectionTitle}>
+                            {isDurationMode ? 'LOG DURATION' : 'LOG SET'}
+                        </Text>
 
-                        {isBodyweightPlus && (
+                        {!isDurationMode && isBodyweightPlus && (
                             <View style={styles.assistToggle}>
                                 <Pressable
                                     style={[
                                         styles.assistOption,
-                                        !isAssisted && styles.assistOptionActive,
+                                        !isAssisted &&
+                                        styles.assistOptionActive,
                                     ]}
                                     onPress={() => setIsAssisted(false)}
                                 >
                                     <Text
                                         style={[
                                             styles.assistOptionText,
-                                            !isAssisted && styles.assistOptionTextActive,
+                                            !isAssisted &&
+                                            styles.assistOptionTextActive,
                                         ]}
                                     >
                                         + Added
@@ -380,7 +691,8 @@ export function LogScreen({ route }: Props) {
                                     <Text
                                         style={[
                                             styles.assistOptionText,
-                                            isAssisted && styles.assistOptionTextActive,
+                                            isAssisted &&
+                                            styles.assistOptionTextActive,
                                         ]}
                                     >
                                         - Assisted
@@ -390,48 +702,151 @@ export function LogScreen({ route }: Props) {
                         )}
                     </View>
 
-                    <View style={styles.formRow}>
-                        <View style={styles.inputCol}>
-                            <Text style={styles.fieldLabel}>{weightFieldMeta.label}</Text>
-                            <TextInput
-                                style={styles.input}
-                                value={weightInput}
-                                onChangeText={setWeightInput}
-                                keyboardType="decimal-pad"
-                                placeholder={weightFieldMeta.placeholder}
-                                placeholderTextColor="#64748B"
-                            />
-                        </View>
+                    {isDurationMode ? (
+                        <>
+                            <View style={styles.formRow}>
+                                <View style={styles.inputCol}>
+                                    <Text style={styles.fieldLabel}>
+                                        Minutes
+                                    </Text>
+                                    <TextInput
+                                        style={styles.input}
+                                        value={minutesInput}
+                                        onChangeText={setMinutesInput}
+                                        keyboardType="number-pad"
+                                        placeholder="1"
+                                        placeholderTextColor="#64748B"
+                                    />
+                                </View>
 
-                        <View style={styles.inputCol}>
-                            <Text style={styles.fieldLabel}>Reps</Text>
-                            <TextInput
-                                style={styles.input}
-                                value={repsInput}
-                                onChangeText={setRepsInput}
-                                keyboardType="number-pad"
-                                placeholder="5"
-                                placeholderTextColor="#64748B"
-                            />
-                        </View>
-                    </View>
+                                <View style={styles.inputCol}>
+                                    <Text style={styles.fieldLabel}>
+                                        Seconds
+                                    </Text>
+                                    <TextInput
+                                        style={styles.input}
+                                        value={secondsInput}
+                                        onChangeText={setSecondsInput}
+                                        keyboardType="number-pad"
+                                        placeholder="30"
+                                        placeholderTextColor="#64748B"
+                                    />
+                                </View>
+                            </View>
 
-                    {showHighRepHint && (
-                        <Text style={styles.helperHint}>
-                            Reps above {MAX_EPLEY_RANK_REPS} are capped at{' '}
-                            {MAX_EPLEY_RANK_REPS} in Epley 1RM math.
-                        </Text>
+                            {!isCardioExercise && (
+                                <View style={styles.inputCol}>
+                                    <Text style={styles.fieldLabel}>
+                                        Added Weight ({unit}, optional)
+                                    </Text>
+                                    <TextInput
+                                        style={styles.input}
+                                        value={addedDurationWeightInput}
+                                        onChangeText={
+                                            setAddedDurationWeightInput
+                                        }
+                                        keyboardType="decimal-pad"
+                                        placeholder="0"
+                                        placeholderTextColor="#64748B"
+                                    />
+                                </View>
+                            )}
+
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={styles.durationPresets}
+                            >
+                                {DURATION_QUICK_PRESETS.map((preset) => (
+                                    <Pressable
+                                        key={preset.label}
+                                        style={styles.restChip}
+                                        onPress={() => {
+                                            setMinutesInput(
+                                                preset.mins > 0
+                                                    ? String(preset.mins)
+                                                    : '',
+                                            );
+                                            setSecondsInput(
+                                                preset.secs > 0
+                                                    ? String(preset.secs)
+                                                    : '0',
+                                            );
+                                        }}
+                                    >
+                                        <Text style={styles.restChipText}>
+                                            {preset.label}
+                                        </Text>
+                                    </Pressable>
+                                ))}
+                            </ScrollView>
+
+                            <Pressable
+                                style={[
+                                    styles.primaryButton,
+                                    saving && styles.buttonDisabled,
+                                ]}
+                                onPress={handleLogDurationSet}
+                                disabled={saving}
+                            >
+                                <Text style={styles.primaryButtonText}>
+                                    {saving ? 'Saving...' : 'Log Duration'}
+                                </Text>
+                            </Pressable>
+                        </>
+                    ) : (
+                        <>
+                            <View style={styles.formRow}>
+                                <View style={styles.inputCol}>
+                                    <Text style={styles.fieldLabel}>
+                                        {weightFieldMeta.label}
+                                    </Text>
+                                    <TextInput
+                                        style={styles.input}
+                                        value={weightInput}
+                                        onChangeText={setWeightInput}
+                                        keyboardType="decimal-pad"
+                                        placeholder={
+                                            weightFieldMeta.placeholder
+                                        }
+                                        placeholderTextColor="#64748B"
+                                    />
+                                </View>
+
+                                <View style={styles.inputCol}>
+                                    <Text style={styles.fieldLabel}>Reps</Text>
+                                    <TextInput
+                                        style={styles.input}
+                                        value={repsInput}
+                                        onChangeText={setRepsInput}
+                                        keyboardType="number-pad"
+                                        placeholder="5"
+                                        placeholderTextColor="#64748B"
+                                    />
+                                </View>
+                            </View>
+
+                            {showHighRepHint && (
+                                <Text style={styles.helperHint}>
+                                    Reps above {MAX_EPLEY_RANK_REPS} are capped
+                                    at {MAX_EPLEY_RANK_REPS} in Epley 1RM math.
+                                </Text>
+                            )}
+
+                            <Pressable
+                                style={[
+                                    styles.primaryButton,
+                                    saving && styles.buttonDisabled,
+                                ]}
+                                onPress={handleLogStrengthSet}
+                                disabled={saving}
+                            >
+                                <Text style={styles.primaryButtonText}>
+                                    {saving ? 'Saving...' : 'Log Set'}
+                                </Text>
+                            </Pressable>
+                        </>
                     )}
-
-                    <Pressable
-                        style={[styles.primaryButton, saving && styles.buttonDisabled]}
-                        onPress={handleLogSet}
-                        disabled={saving}
-                    >
-                        <Text style={styles.primaryButtonText}>
-                            {saving ? 'Saving...' : 'Log Set'}
-                        </Text>
-                    </Pressable>
 
                     {/* Quick Rest Timer Presets */}
                     <View style={styles.restRow}>
@@ -443,7 +858,9 @@ export function LogScreen({ route }: Props) {
                                     style={styles.restChip}
                                     onPress={() => startTimer(seconds)}
                                 >
-                                    <Text style={styles.restChipText}>{seconds}s</Text>
+                                    <Text style={styles.restChipText}>
+                                        {seconds}s
+                                    </Text>
                                 </Pressable>
                             ))}
                         </View>
@@ -456,7 +873,8 @@ export function LogScreen({ route }: Props) {
 
                     {recentSets.length === 0 ? (
                         <Text style={styles.emptyText}>
-                            No sets logged yet. Enter a lift above to calculate your rank.
+                            No sets logged yet. Enter a lift above to calculate
+                            your rank.
                         </Text>
                     ) : (
                         recentSets.slice(0, 8).map((set) => (
@@ -466,9 +884,7 @@ export function LogScreen({ route }: Props) {
                                         {set.exerciseName}
                                     </Text>
                                     <Text style={styles.setDetails}>
-                                        {formatLoggedSetWeight(set)} × {formatReps(set.reps)} ·
-                                        Est. 1RM: {set.estimated1RmKg} kg · @ {set.bodyweightKg}{' '}
-                                        kg BW
+                                        {formatRecentSetSummary(set, unit)}
                                     </Text>
                                 </View>
 
@@ -477,13 +893,26 @@ export function LogScreen({ route }: Props) {
                                     onPress={() => confirmDeleteSet(set)}
                                     hitSlop={6}
                                 >
-                                    <Text style={styles.deleteButtonText}>✕</Text>
+                                    <Text style={styles.deleteButtonText}>
+                                        ✕
+                                    </Text>
                                 </Pressable>
                             </View>
                         ))
                     )}
                 </View>
             </ScrollView>
+
+            <ExercisePickerModal
+                visible={pickerVisible}
+                exercises={exercises}
+                selectedSlug={selectedExercise?.slug ?? ''}
+                exerciseRanks={exerciseRanks}
+                bestDurationByExercise={bestDurationByExercise}
+                unit={unit}
+                onSelect={selectExercise}
+                onClose={() => setPickerVisible(false)}
+            />
         </ScreenShell>
     );
 }
@@ -547,6 +976,55 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         lineHeight: 17,
     },
+    selectorGroup: {
+        gap: 8,
+    },
+    browseBar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: '#1E293B',
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: '#334155',
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        gap: 10,
+    },
+    browseLeft: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    browseOverline: {
+        color: '#64748B',
+        fontSize: 10,
+        fontWeight: '700',
+        letterSpacing: 0.7,
+    },
+    browseSelected: {
+        color: '#F8FAFC',
+        fontSize: 15,
+        fontWeight: '800',
+        marginTop: 1,
+    },
+    browsePill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        backgroundColor: '#67C5AF22',
+        borderWidth: 1,
+        borderColor: '#67C5AF66',
+        borderRadius: 9,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+    },
+    browsePillText: {
+        color: '#67C5AF',
+        fontSize: 12,
+        fontWeight: '800',
+    },
     chipList: {
         gap: 8,
         paddingVertical: 2,
@@ -556,8 +1034,8 @@ const styles = StyleSheet.create({
         borderRadius: 999,
         borderWidth: 1,
         borderColor: '#334155',
-        paddingHorizontal: 14,
-        paddingVertical: 8,
+        paddingHorizontal: 13,
+        paddingVertical: 7,
     },
     chipActive: {
         backgroundColor: '#67C5AF22',
@@ -565,7 +1043,7 @@ const styles = StyleSheet.create({
     },
     chipText: {
         color: '#CBD5E1',
-        fontSize: 13,
+        fontSize: 12,
         fontWeight: '600',
     },
     chipTextActive: {
@@ -651,6 +1129,22 @@ const styles = StyleSheet.create({
         fontSize: 12,
         fontWeight: '800',
     },
+    durationBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        backgroundColor: '#60A5FA1A',
+        borderWidth: 1,
+        borderColor: '#60A5FA66',
+        borderRadius: 999,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+    },
+    durationBadgeText: {
+        color: '#60A5FA',
+        fontSize: 12,
+        fontWeight: '800',
+    },
     progressTrack: {
         height: 10,
         borderRadius: 999,
@@ -697,6 +1191,9 @@ const styles = StyleSheet.create({
     helperHint: {
         color: '#94A3B8',
         fontSize: 12,
+    },
+    durationPresets: {
+        gap: 6,
     },
     primaryButton: {
         backgroundColor: '#67C5AF',
