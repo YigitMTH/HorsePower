@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
+import Svg, { G, Path } from 'react-native-svg';
+import {
+    BODY_SILHOUETTE_PATHS,
+    BODY_SILHOUETTE_VIEWBOX,
+    BodySide,
+} from '../data/bodySilhouettePaths';
 import { RANK_TIERS } from '../data/rankStandards';
 import { BodyRegion, BodyRegionRankSummary, WeightUnit } from '../types';
 import { formatWeight } from '../utils/units';
-
-type BodySide = 'front' | 'back';
 
 interface BodyRankMapProps {
     regions: BodyRegionRankSummary[];
@@ -13,9 +16,18 @@ interface BodyRankMapProps {
     onPressTrainRegion: (region: BodyRegion, exerciseSlug: string | null) => void;
 }
 
-const UNLOGGED_FILL = '#1E293B';
+const REGION_RENDER_ORDER: BodyRegion[] = [
+    'back',
+    'chest',
+    'core',
+    'legs',
+    'shoulders',
+    'arms',
+];
+
+const UNLOGGED_FILL = '#1A263C';
 const UNLOGGED_STROKE = '#475569';
-const NEUTRAL_BODY_FILL = '#172235';
+const NEUTRAL_BODY_FILL = '#131D30';
 const NEUTRAL_BODY_STROKE = '#334155';
 
 export function BodyRankMap({
@@ -35,6 +47,7 @@ export function BodyRankMap({
     }, [regions]);
 
     const activeSummary = regionMap.get(selectedRegion) ?? regions[0] ?? null;
+    const anatomy = BODY_SILHOUETTE_PATHS[side];
 
     const handleSelectRegion = (region: BodyRegion) => {
         setSelectedRegion(region);
@@ -49,31 +62,31 @@ export function BodyRankMap({
         const summary = regionMap.get(region);
         const isSelected = selectedRegion === region;
         const isLogged = Boolean(summary?.isLogged && summary.rank);
-        const fill = isLogged && summary?.rank ? summary.rank.tier.color : UNLOGGED_FILL;
-        const fillOpacity = isLogged ? (isSelected ? 0.98 : 0.76) : isSelected ? 0.95 : 0.7;
+        const fill =
+            isLogged && summary?.rank ? summary.rank.tier.color : UNLOGGED_FILL;
+        const fillOpacity = isLogged
+            ? isSelected
+                ? 0.96
+                : 0.78
+            : isSelected
+                ? 0.95
+                : 0.75;
         const stroke = isSelected
             ? '#F8FAFC'
             : isLogged
                 ? '#0F172A'
                 : UNLOGGED_STROKE;
-        const strokeWidth = isSelected ? 2.2 : 1.2;
+        const strokeWidth = isSelected ? 1.9 : 1.1;
 
         return { fill, fillOpacity, stroke, strokeWidth };
     };
 
-    const shouldersVis = getRegionVisual('shoulders');
-    const chestVis = getRegionVisual('chest');
-    const backVis = getRegionVisual('back');
-    const armsVis = getRegionVisual('arms');
-    const coreVis = getRegionVisual('core');
-    const legsVis = getRegionVisual('legs');
-
     return (
         <View style={styles.wrapper}>
-            {/* Top Card: Side Switch + Ladder + Silhouette */}
+            {/* Top Card: Side Switch + Ladder + Anatomical SVG Silhouette */}
             <View style={styles.card}>
                 <View style={styles.cardHeader}>
-                    <View>
+                    <View style={{ flex: 1 }}>
                         <Text style={styles.cardTitle}>BODY-TO-RANK MAP</Text>
                         <Text style={styles.cardSub}>
                             Tap any muscle group or row to inspect
@@ -168,278 +181,82 @@ export function BodyRankMap({
                         })}
                     </View>
 
-                    {/* Right Column: Interactive SVG Body */}
+                    {/* Right Column: Interactive Anatomical SVG */}
                     <View style={styles.svgCol}>
-                        <Svg width="100%" height={300} viewBox="0 0 180 340">
-                            {/* Head & Neck */}
-                            <Circle
-                                cx={90}
-                                cy={28}
-                                r={16}
-                                fill={NEUTRAL_BODY_FILL}
-                                stroke={NEUTRAL_BODY_STROKE}
-                                strokeWidth={1.5}
-                            />
-                            <Rect
-                                x={82}
-                                y={44}
-                                width={16}
-                                height={13}
-                                rx={4}
-                                fill={NEUTRAL_BODY_FILL}
-                                stroke={NEUTRAL_BODY_STROKE}
-                                strokeWidth={1.2}
-                            />
-
-                            {/* Shoulders (visible both front & back) */}
-                            <G onPress={() => handleSelectRegion('shoulders')}>
-                                <Path
-                                    d="M 64 58 C 49 58 41 69 41 85 C 41 93 47 97 55 95 L 62 79 Z"
-                                    fill={shouldersVis.fill}
-                                    fillOpacity={shouldersVis.fillOpacity}
-                                    stroke={shouldersVis.stroke}
-                                    strokeWidth={shouldersVis.strokeWidth}
-                                    strokeLinejoin="round"
-                                />
-                                <Path
-                                    d="M 116 58 C 131 58 139 69 139 85 C 139 93 133 97 125 95 L 118 79 Z"
-                                    fill={shouldersVis.fill}
-                                    fillOpacity={shouldersVis.fillOpacity}
-                                    stroke={shouldersVis.stroke}
-                                    strokeWidth={shouldersVis.strokeWidth}
-                                    strokeLinejoin="round"
-                                />
-                            </G>
-
-                            {/* Arms (visible both front & back) */}
-                            <G onPress={() => handleSelectRegion('arms')}>
-                                <Path
-                                    d="M 41 90 L 57 97 L 53 135 L 38 131 Z"
-                                    fill={armsVis.fill}
-                                    fillOpacity={armsVis.fillOpacity}
-                                    stroke={armsVis.stroke}
-                                    strokeWidth={armsVis.strokeWidth}
-                                    strokeLinejoin="round"
-                                />
-                                <Path
-                                    d="M 38 137 L 52 140 L 45 186 L 33 182 Z"
-                                    fill={armsVis.fill}
-                                    fillOpacity={armsVis.fillOpacity}
-                                    stroke={armsVis.stroke}
-                                    strokeWidth={armsVis.strokeWidth}
-                                    strokeLinejoin="round"
-                                />
-                                <Path
-                                    d="M 139 90 L 123 97 L 127 135 L 142 131 Z"
-                                    fill={armsVis.fill}
-                                    fillOpacity={armsVis.fillOpacity}
-                                    stroke={armsVis.stroke}
-                                    strokeWidth={armsVis.strokeWidth}
-                                    strokeLinejoin="round"
-                                />
-                                <Path
-                                    d="M 142 137 L 128 140 L 135 186 L 147 182 Z"
-                                    fill={armsVis.fill}
-                                    fillOpacity={armsVis.fillOpacity}
-                                    stroke={armsVis.stroke}
-                                    strokeWidth={armsVis.strokeWidth}
-                                    strokeLinejoin="round"
-                                />
-                            </G>
-
-                            {side === 'front' ? (
-                                <>
-                                    {/* Chest (Pectorals) */}
-                                    <G onPress={() => handleSelectRegion('chest')}>
-                                        <Path
-                                            d="M 65 60 L 88 62 L 88 94 C 77 96 65 93 61 84 L 64 64 Z"
-                                            fill={chestVis.fill}
-                                            fillOpacity={chestVis.fillOpacity}
-                                            stroke={chestVis.stroke}
-                                            strokeWidth={chestVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Path
-                                            d="M 115 60 L 92 62 L 92 94 C 103 96 115 93 119 84 L 116 64 Z"
-                                            fill={chestVis.fill}
-                                            fillOpacity={chestVis.fillOpacity}
-                                            stroke={chestVis.stroke}
-                                            strokeWidth={chestVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                    </G>
-
-                                    {/* Core (Abs & Obliques) */}
-                                    <G onPress={() => handleSelectRegion('core')}>
-                                        <Path
-                                            d="M 61 95 L 71 100 L 72 162 L 64 156 Z"
-                                            fill={coreVis.fill}
-                                            fillOpacity={coreVis.fillOpacity}
-                                            stroke={coreVis.stroke}
-                                            strokeWidth={coreVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Path
-                                            d="M 119 95 L 109 100 L 108 162 L 116 156 Z"
-                                            fill={coreVis.fill}
-                                            fillOpacity={coreVis.fillOpacity}
-                                            stroke={coreVis.stroke}
-                                            strokeWidth={coreVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Rect
-                                            x={74}
-                                            y={100}
-                                            width={32}
-                                            height={65}
-                                            rx={7}
-                                            fill={coreVis.fill}
-                                            fillOpacity={coreVis.fillOpacity}
-                                            stroke={coreVis.stroke}
-                                            strokeWidth={coreVis.strokeWidth}
-                                        />
-                                    </G>
-
-                                    {/* Pelvis Divider */}
+                        <Svg
+                            width="100%"
+                            height={332}
+                            viewBox={BODY_SILHOUETTE_VIEWBOX}
+                        >
+                            {/* Neutral Body Base */}
+                            <G>
+                                {anatomy.basePaths.map((d, idx) => (
                                     <Path
-                                        d="M 65 168 L 115 168 L 104 185 L 76 185 Z"
+                                        key={`base-${idx}`}
+                                        d={d}
                                         fill={NEUTRAL_BODY_FILL}
                                         stroke={NEUTRAL_BODY_STROKE}
-                                        strokeWidth={1.2}
+                                        strokeWidth={1.3}
                                         strokeLinejoin="round"
                                     />
+                                ))}
+                            </G>
 
-                                    {/* Legs (Quads + Calves) */}
-                                    <G onPress={() => handleSelectRegion('legs')}>
-                                        <Path
-                                            d="M 64 176 L 87 188 L 84 252 L 61 248 Z"
-                                            fill={legsVis.fill}
-                                            fillOpacity={legsVis.fillOpacity}
-                                            stroke={legsVis.stroke}
-                                            strokeWidth={legsVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Path
-                                            d="M 116 176 L 93 188 L 96 252 L 119 248 Z"
-                                            fill={legsVis.fill}
-                                            fillOpacity={legsVis.fillOpacity}
-                                            stroke={legsVis.stroke}
-                                            strokeWidth={legsVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Path
-                                            d="M 63 257 L 83 257 L 80 322 L 66 322 Z"
-                                            fill={legsVis.fill}
-                                            fillOpacity={legsVis.fillOpacity}
-                                            stroke={legsVis.stroke}
-                                            strokeWidth={legsVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Path
-                                            d="M 117 257 L 97 257 L 100 322 L 114 322 Z"
-                                            fill={legsVis.fill}
-                                            fillOpacity={legsVis.fillOpacity}
-                                            stroke={legsVis.stroke}
-                                            strokeWidth={legsVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                    </G>
-                                </>
-                            ) : (
-                                <>
-                                    {/* Back (Traps + Lats + Lower Back) */}
-                                    <G onPress={() => handleSelectRegion('back')}>
-                                        <Path
-                                            d="M 78 53 L 102 53 L 114 66 L 90 88 L 66 66 Z"
-                                            fill={backVis.fill}
-                                            fillOpacity={backVis.fillOpacity}
-                                            stroke={backVis.stroke}
-                                            strokeWidth={backVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Path
-                                            d="M 63 68 L 88 90 L 88 134 L 66 126 L 60 88 Z"
-                                            fill={backVis.fill}
-                                            fillOpacity={backVis.fillOpacity}
-                                            stroke={backVis.stroke}
-                                            strokeWidth={backVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Path
-                                            d="M 117 68 L 92 90 L 92 134 L 114 126 L 120 88 Z"
-                                            fill={backVis.fill}
-                                            fillOpacity={backVis.fillOpacity}
-                                            stroke={backVis.stroke}
-                                            strokeWidth={backVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Path
-                                            d="M 68 130 L 88 138 L 92 138 L 112 130 L 108 166 L 72 166 Z"
-                                            fill={backVis.fill}
-                                            fillOpacity={backVis.fillOpacity}
-                                            stroke={backVis.stroke}
-                                            strokeWidth={backVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                    </G>
+                            {/* Clickable Rank-Colored Muscle Regions */}
+                            {REGION_RENDER_ORDER.map((region) => {
+                                const paths = anatomy.regions[region];
+                                if (!paths || paths.length === 0) return null;
+                                const vis = getRegionVisual(region);
 
-                                    {/* Legs (Glutes + Hamstrings + Calves) */}
-                                    <G onPress={() => handleSelectRegion('legs')}>
-                                        <Path
-                                            d="M 64 170 L 88 170 L 88 202 C 76 206 64 200 62 188 Z"
-                                            fill={legsVis.fill}
-                                            fillOpacity={legsVis.fillOpacity}
-                                            stroke={legsVis.stroke}
-                                            strokeWidth={legsVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Path
-                                            d="M 116 170 L 92 170 L 92 202 C 104 206 116 200 118 188 Z"
-                                            fill={legsVis.fill}
-                                            fillOpacity={legsVis.fillOpacity}
-                                            stroke={legsVis.stroke}
-                                            strokeWidth={legsVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Path
-                                            d="M 62 205 L 87 207 L 84 252 L 62 248 Z"
-                                            fill={legsVis.fill}
-                                            fillOpacity={legsVis.fillOpacity}
-                                            stroke={legsVis.stroke}
-                                            strokeWidth={legsVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Path
-                                            d="M 118 205 L 93 207 L 96 252 L 118 248 Z"
-                                            fill={legsVis.fill}
-                                            fillOpacity={legsVis.fillOpacity}
-                                            stroke={legsVis.stroke}
-                                            strokeWidth={legsVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Path
-                                            d="M 63 257 L 83 257 L 80 322 L 66 322 Z"
-                                            fill={legsVis.fill}
-                                            fillOpacity={legsVis.fillOpacity}
-                                            stroke={legsVis.stroke}
-                                            strokeWidth={legsVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
-                                        <Path
-                                            d="M 117 257 L 97 257 L 100 322 L 114 322 Z"
-                                            fill={legsVis.fill}
-                                            fillOpacity={legsVis.fillOpacity}
-                                            stroke={legsVis.stroke}
-                                            strokeWidth={legsVis.strokeWidth}
-                                            strokeLinejoin="round"
-                                        />
+                                return (
+                                    <G
+                                        key={region}
+                                        onPress={() => handleSelectRegion(region)}
+                                    >
+                                        {paths.map((d, idx) => (
+                                            <Path
+                                                key={`${region}-${idx}`}
+                                                d={d}
+                                                fill={vis.fill}
+                                                fillOpacity={vis.fillOpacity}
+                                                stroke={vis.stroke}
+                                                strokeWidth={vis.strokeWidth}
+                                                strokeLinejoin="round"
+                                            />
+                                        ))}
                                     </G>
-                                </>
-                            )}
+                                );
+                            })}
+
+                            {/* Anatomical Contour Detail Lines */}
+                            <G>
+                                {anatomy.detailLines.map((d, idx) => (
+                                    <Path
+                                        key={`detail-${idx}`}
+                                        d={d}
+                                        fill="none"
+                                        stroke="#0F172A"
+                                        strokeOpacity={0.55}
+                                        strokeWidth={1.35}
+                                        strokeLinecap="round"
+                                    />
+                                ))}
+                                {anatomy.detailLines.map((d, idx) => (
+                                    <Path
+                                        key={`detail-hi-${idx}`}
+                                        d={d}
+                                        fill="none"
+                                        stroke="#CBD5E1"
+                                        strokeOpacity={0.28}
+                                        strokeWidth={0.8}
+                                        strokeLinecap="round"
+                                    />
+                                ))}
+                            </G>
                         </Svg>
 
                         <Text style={styles.viewCaption}>
-                            {side === 'front' ? 'ANTERIOR (FRONT)' : 'POSTERIOR (BACK)'}
+                            {side === 'front' ? 'FRONT VIEW' : 'BACK VIEW'}
                         </Text>
                     </View>
                 </View>
@@ -469,7 +286,8 @@ export function BodyRankMap({
                                 {activeSummary.label.toUpperCase()}
                             </Text>
                             <Text style={styles.detailTitle}>
-                                {activeSummary.exerciseName ?? 'No strength sets logged'}
+                                {activeSummary.exerciseName ??
+                                    'No strength sets logged'}
                             </Text>
                         </View>
 
@@ -502,15 +320,18 @@ export function BodyRankMap({
                         <Text style={styles.detailStats}>
                             Best Est. 1RM:{' '}
                             <Text style={styles.detailHighlight}>
-                                {formatWeight(activeSummary.rank.estimated1RmKg, unit)}
+                                {formatWeight(
+                                    activeSummary.rank.estimated1RmKg,
+                                    unit,
+                                )}
                             </Text>{' '}
                             ({activeSummary.rank.bodyweightRatio}x BW)
                         </Text>
                     ) : (
                         <Text style={styles.detailStats}>
                             Log a strength exercise targeting{' '}
-                            {activeSummary.label.toLowerCase()} to light up this region on
-                            your body map.
+                            {activeSummary.label.toLowerCase()} to light up this
+                            region on your body map.
                         </Text>
                     )}
 
@@ -592,10 +413,10 @@ const styles = StyleSheet.create({
     splitRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
+        gap: 8,
     },
     ladderCol: {
-        flex: 1.05,
+        flex: 0.95,
         gap: 7,
     },
     ladderRow: {
@@ -628,7 +449,7 @@ const styles = StyleSheet.create({
         marginTop: 1,
     },
     svgCol: {
-        flex: 1,
+        flex: 1.12,
         alignItems: 'center',
         justifyContent: 'center',
     },
