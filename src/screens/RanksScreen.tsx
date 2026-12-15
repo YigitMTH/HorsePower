@@ -1,15 +1,28 @@
-import React, { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
+import React, { useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BodyRankMap } from '../components/BodyRankMap';
 import { ScreenShell } from '../components/ScreenShell';
 import { ALL_RANK_SLOTS, RANK_SLOT_LABELS } from '../data/rankStandards';
 import { useDockInset } from '../hooks/useDockInset';
+import { RootTabParamList } from '../navigation/types';
 import { useWorkoutStore } from '../store/useWorkoutStore';
-import { SlotRankSummary } from '../types';
+import { BodyRegion, RankSlot, SlotRankSummary } from '../types';
+import { formatWeight } from '../utils/units';
 
-export function RanksScreen() {
+type RanksViewMode = 'patterns' | 'body_map';
+type Props = BottomTabScreenProps<RootTabParamList, 'Ranks'>;
+
+export function RanksScreen({ navigation }: Props) {
+    const [viewMode, setViewMode] = useState<RanksViewMode>('patterns');
+
     const overallRank = useWorkoutStore((s) => s.overallRank);
+    const bodyRegionRanks = useWorkoutStore((s) => s.bodyRegionRanks);
+    const exercises = useWorkoutStore((s) => s.exercises);
     const profile = useWorkoutStore((s) => s.profile);
     const { contentBottomPadding } = useDockInset();
+
+    const unit = profile?.unit ?? 'kg';
 
     const slotMap = useMemo(() => {
         const map = new Map<string, SlotRankSummary>();
@@ -18,6 +31,39 @@ export function RanksScreen() {
         }
         return map;
     }, [overallRank.slotBreakdown]);
+
+    const jumpToExercise = (slug?: string) => {
+        navigation.navigate('Log', {
+            exerciseSlug: slug,
+            ts: Date.now(),
+        });
+    };
+
+    const handlePressSlot = (slot: RankSlot, loggedSlug?: string) => {
+        if (loggedSlug) {
+            jumpToExercise(loggedSlug);
+            return;
+        }
+        const match = exercises.find(
+            (ex) => ex.rankSlot === slot && ex.trackingMode === 'weight_reps',
+        );
+        jumpToExercise(match?.slug);
+    };
+
+    const handlePressBodyRegion = (
+        region: BodyRegion,
+        loggedSlug: string | null,
+    ) => {
+        if (loggedSlug) {
+            jumpToExercise(loggedSlug);
+            return;
+        }
+        const match = exercises.find(
+            (ex) =>
+                ex.muscleGroup === region && ex.trackingMode === 'weight_reps',
+        );
+        jumpToExercise(match?.slug);
+    };
 
     return (
         <ScreenShell>
@@ -30,8 +76,46 @@ export function RanksScreen() {
                 <View style={styles.header}>
                     <Text style={styles.screenTitle}>Ranks</Text>
                     <Text style={styles.subtitle}>
-                        5 Core Movement Patterns · {profile?.bodyweightKg ?? 80} kg BW
+                        5 Core Movement Patterns ·{' '}
+                        {formatWeight(profile?.bodyweightKg ?? 80, unit)} BW
                     </Text>
+                </View>
+
+                {/* Patterns | Body Map Toggle */}
+                <View style={styles.segmented}>
+                    <Pressable
+                        style={[
+                            styles.segmentButton,
+                            viewMode === 'patterns' && styles.segmentButtonActive,
+                        ]}
+                        onPress={() => setViewMode('patterns')}
+                    >
+                        <Text
+                            style={[
+                                styles.segmentText,
+                                viewMode === 'patterns' && styles.segmentTextActive,
+                            ]}
+                        >
+                            Patterns
+                        </Text>
+                    </Pressable>
+
+                    <Pressable
+                        style={[
+                            styles.segmentButton,
+                            viewMode === 'body_map' && styles.segmentButtonActive,
+                        ]}
+                        onPress={() => setViewMode('body_map')}
+                    >
+                        <Text
+                            style={[
+                                styles.segmentText,
+                                viewMode === 'body_map' && styles.segmentTextActive,
+                            ]}
+                        >
+                            Body Map
+                        </Text>
+                    </Pressable>
                 </View>
 
                 {/* Overall Rank Hero Card */}
@@ -99,94 +183,117 @@ export function RanksScreen() {
                     </View>
                 )}
 
-                {/* 5 Core Pattern Cards */}
-                <Text style={styles.sectionTitle}>MOVEMENT PATTERNS</Text>
+                {viewMode === 'body_map' ? (
+                    <BodyRankMap
+                        regions={bodyRegionRanks}
+                        unit={unit}
+                        onPressTrainRegion={handlePressBodyRegion}
+                    />
+                ) : (
+                    <>
+                        {/* 5 Core Pattern Cards */}
+                        <Text style={styles.sectionTitle}>MOVEMENT PATTERNS</Text>
 
-                {ALL_RANK_SLOTS.map((slot) => {
-                    const entry = slotMap.get(slot);
+                        {ALL_RANK_SLOTS.map((slot) => {
+                            const entry = slotMap.get(slot);
 
-                    if (!entry) {
-                        return (
-                            <View key={slot} style={[styles.card, styles.emptySlotCard]}>
-                                <View style={styles.slotHeader}>
-                                    <Text style={styles.slotName}>
-                                        {RANK_SLOT_LABELS[slot]}
-                                    </Text>
-                                    <Text style={styles.unloggedBadge}>Not Logged</Text>
-                                </View>
-                                <Text style={styles.emptySlotHint}>
-                                    Log a {RANK_SLOT_LABELS[slot].toLowerCase()} lift in the Log
-                                    tab to fill this slot.
-                                </Text>
-                            </View>
-                        );
-                    }
-
-                    const { rank } = entry;
-
-                    return (
-                        <View key={slot} style={styles.card}>
-                            <View style={styles.slotHeader}>
-                                <View style={{ flex: 1 }}>
-                                    <Text style={styles.slotOverline}>
-                                        {RANK_SLOT_LABELS[slot].toUpperCase()}
-                                    </Text>
-                                    <Text style={styles.slotName}>
-                                        {entry.exerciseName}
-                                    </Text>
-                                </View>
-
-                                <View
-                                    style={[
-                                        styles.tierPill,
-                                        {
-                                            backgroundColor: `${rank.tier.color}22`,
-                                            borderColor: rank.tier.color,
-                                        },
-                                    ]}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.tierPillText,
-                                            { color: rank.tier.color },
-                                        ]}
+                            if (!entry) {
+                                return (
+                                    <Pressable
+                                        key={slot}
+                                        style={[styles.card, styles.emptySlotCard]}
+                                        onPress={() => handlePressSlot(slot)}
                                     >
-                                        Tier {rank.tier.level} · {rank.tier.name}
+                                        <View style={styles.slotHeader}>
+                                            <Text style={styles.slotName}>
+                                                {RANK_SLOT_LABELS[slot]}
+                                            </Text>
+                                            <Text style={styles.jumpAction}>
+                                                Log lift →
+                                            </Text>
+                                        </View>
+                                        <Text style={styles.emptySlotHint}>
+                                            Tap to log a{' '}
+                                            {RANK_SLOT_LABELS[slot].toLowerCase()} lift and
+                                            fill this slot.
+                                        </Text>
+                                    </Pressable>
+                                );
+                            }
+
+                            const { rank } = entry;
+
+                            return (
+                                <Pressable
+                                    key={slot}
+                                    style={styles.card}
+                                    onPress={() =>
+                                        handlePressSlot(slot, entry.exerciseSlug)
+                                    }
+                                >
+                                    <View style={styles.slotHeader}>
+                                        <View style={{ flex: 1 }}>
+                                            <Text style={styles.slotOverline}>
+                                                {RANK_SLOT_LABELS[slot].toUpperCase()}
+                                            </Text>
+                                            <Text style={styles.slotName}>
+                                                {entry.exerciseName}
+                                            </Text>
+                                        </View>
+
+                                        <View
+                                            style={[
+                                                styles.tierPill,
+                                                {
+                                                    backgroundColor: `${rank.tier.color}22`,
+                                                    borderColor: rank.tier.color,
+                                                },
+                                            ]}
+                                        >
+                                            <Text
+                                                style={[
+                                                    styles.tierPillText,
+                                                    { color: rank.tier.color },
+                                                ]}
+                                            >
+                                                Tier {rank.tier.level} · {rank.tier.name}
+                                            </Text>
+                                        </View>
+                                    </View>
+
+                                    <Text style={styles.slotStats}>
+                                        Best Est. 1RM:{' '}
+                                        <Text style={styles.highlightValue}>
+                                            {formatWeight(rank.estimated1RmKg, unit)}
+                                        </Text>{' '}
+                                        ({rank.bodyweightRatio}x BW)
                                     </Text>
-                                </View>
-                            </View>
 
-                            <Text style={styles.slotStats}>
-                                Best Est. 1RM:{' '}
-                                <Text style={styles.highlightValue}>
-                                    {rank.estimated1RmKg} kg
-                                </Text>{' '}
-                                ({rank.bodyweightRatio}x BW)
+                                    <View style={styles.progressTrack}>
+                                        <View
+                                            style={[
+                                                styles.progressFill,
+                                                {
+                                                    width: `${Math.round(rank.progressToNext * 100)}%`,
+                                                    backgroundColor: rank.tier.color,
+                                                },
+                                            ]}
+                                        />
+                                    </View>
+                                </Pressable>
+                            );
+                        })}
+
+                        {/* Horse Benchmarks Teaser */}
+                        <View style={styles.teaserCard}>
+                            <Text style={styles.sectionTitle}>HORSE BENCHMARKS</Text>
+                            <Text style={styles.emptySlotHint}>
+                                Real-horse strength and session tonnage milestones (Shetland
+                                Pony 1RM, Clydesdale tonnage) are coming right after this.
                             </Text>
-
-                            <View style={styles.progressTrack}>
-                                <View
-                                    style={[
-                                        styles.progressFill,
-                                        {
-                                            width: `${Math.round(rank.progressToNext * 100)}%`,
-                                            backgroundColor: rank.tier.color,
-                                        },
-                                    ]}
-                                />
-                            </View>
                         </View>
-                    );
-                })}
-
-                {/* Horse Benchmarks Teaser */}
-                <View style={styles.teaserCard}>
-                    <Text style={styles.sectionTitle}>HORSE BENCHMARKS</Text>
-                    <Text style={styles.emptySlotHint}>
-                        Real-horse strength and session tonnage milestones (Shetland Pony
-                        1RM, Clydesdale tonnage) are coming in the next v0.2.0 milestone.
-                    </Text>
-                </View>
+                    </>
+                )}
             </ScrollView>
         </ScreenShell>
     );
@@ -210,6 +317,34 @@ const styles = StyleSheet.create({
         color: '#94A3B8',
         fontSize: 13,
         marginTop: 2,
+    },
+    segmented: {
+        flexDirection: 'row',
+        backgroundColor: '#1E293B',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#334155',
+        padding: 4,
+        gap: 4,
+    },
+    segmentButton: {
+        flex: 1,
+        paddingVertical: 8,
+        borderRadius: 9,
+        alignItems: 'center',
+    },
+    segmentButtonActive: {
+        backgroundColor: '#67C5AF22',
+        borderWidth: 1,
+        borderColor: '#67C5AF66',
+    },
+    segmentText: {
+        color: '#94A3B8',
+        fontSize: 13,
+        fontWeight: '700',
+    },
+    segmentTextActive: {
+        color: '#67C5AF',
     },
     heroCard: {
         backgroundColor: '#1E293B',
@@ -300,10 +435,10 @@ const styles = StyleSheet.create({
         fontWeight: '800',
         marginTop: 1,
     },
-    unloggedBadge: {
-        color: '#64748B',
+    jumpAction: {
+        color: '#67C5AF',
         fontSize: 12,
-        fontWeight: '700',
+        fontWeight: '800',
     },
     emptySlotHint: {
         color: '#94A3B8',

@@ -1,4 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
+import React, { useEffect, useMemo, useState } from 'react';
+import { RootTabParamList } from '../navigation/types';
 import {
     Alert,
     Keyboard,
@@ -62,7 +64,9 @@ function formatReps(reps: number): string {
     return reps === 1 ? '1 rep' : `${reps} reps`;
 }
 
-export function LogScreen() {
+type Props = BottomTabScreenProps<RootTabParamList, 'Log'>;
+
+export function LogScreen({ route }: Props) {
     const profile = useWorkoutStore((s) => s.profile);
     const exercises = useWorkoutStore((s) => s.exercises);
     const recentSets = useWorkoutStore((s) => s.recentSets);
@@ -79,6 +83,13 @@ export function LogScreen() {
     const [repsInput, setRepsInput] = useState<string>('');
     const [isAssisted, setIsAssisted] = useState<boolean>(false);
     const [saving, setSaving] = useState<boolean>(false);
+    useEffect(() => {
+        const incomingSlug = route.params?.exerciseSlug;
+        if (incomingSlug) {
+            setSelectedSlug(incomingSlug);
+            setIsAssisted(false);
+        }
+    }, [route.params?.exerciseSlug, route.params?.ts]);
 
     const selectedExercise = useMemo(
         () => exercises.find((e) => e.slug === selectedSlug) ?? exercises[0] ?? null,

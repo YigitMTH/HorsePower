@@ -1,5 +1,6 @@
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { DarkTheme, NavigationContainer } from '@react-navigation/native';
+import { RootTabParamList } from './src/navigation/types';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
 import {
@@ -18,7 +19,7 @@ import { ProfileScreen } from './src/screens/ProfileScreen';
 import { RanksScreen } from './src/screens/RanksScreen';
 import { useWorkoutStore } from './src/store/useWorkoutStore';
 
-const Tab = createBottomTabNavigator();
+const Tab = createBottomTabNavigator<RootTabParamList>();
 
 const HorsePowerTheme = {
   ...DarkTheme,
