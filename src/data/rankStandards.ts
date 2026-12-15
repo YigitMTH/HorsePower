@@ -469,10 +469,10 @@ export const DEFAULT_EXERCISES: SeedExercise[] = [
         slug: 'incline-walk',
         name: 'Incline Treadmill Walk',
         muscleGroup: 'full_body',
-        loadType: 'bodyweight_plus',
+        loadType: 'machine',
         trackingMode: 'duration',
         rankSlot: null,
-        tags: ['cardio', 'bodyweight'],
+        tags: ['cardio', 'machine'],
     },
     {
         slug: 'running',
