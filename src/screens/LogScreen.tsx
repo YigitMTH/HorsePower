@@ -20,6 +20,7 @@ import {
     MUSCLE_GROUP_LABELS,
     RANK_SLOT_LABELS,
 } from '../data/rankStandards';
+import { hasDurationStandard } from '../data/exerciseAnatomy';
 import { WorkoutSetWithExercise } from '../db/repositories';
 import { useDockInset } from '../hooks/useDockInset';
 import { RootTabParamList } from '../navigation/types';
@@ -528,7 +529,10 @@ export function LogScreen({ route }: Props) {
                                             selectedExercise.muscleGroup
                                             ]
                                     }{' '}
-                                    · Timed Conditioning (Unranked)
+                                    ·{' '}
+                                    {hasDurationStandard(selectedExercise.slug)
+                                        ? 'Isometric Hold (Body Map Ranked)'
+                                        : 'Timed Conditioning (Unranked)'}
                                 </Text>
                                 <Text style={styles.rankStats}>
                                     Best Duration:{' '}
@@ -544,17 +548,72 @@ export function LogScreen({ route }: Props) {
                                 </Text>
                             </View>
 
-                            <View style={styles.durationBadge}>
-                                <Ionicons
-                                    name="time-outline"
-                                    size={14}
-                                    color="#60A5FA"
-                                />
-                                <Text style={styles.durationBadgeText}>
-                                    Duration
-                                </Text>
-                            </View>
+                            {hasDurationStandard(selectedExercise.slug) &&
+                            activeRank ? (
+                                <View
+                                    style={[
+                                        styles.tierPill,
+                                        {
+                                            backgroundColor: `${activeRank.tier.color}22`,
+                                            borderColor: activeRank.tier.color,
+                                        },
+                                    ]}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.tierPillText,
+                                            { color: activeRank.tier.color },
+                                        ]}
+                                    >
+                                        Tier {activeRank.tier.level} ·{' '}
+                                        {activeRank.tier.name}
+                                    </Text>
+                                </View>
+                            ) : (
+                                <View style={styles.durationBadge}>
+                                    <Ionicons
+                                        name="time-outline"
+                                        size={14}
+                                        color="#60A5FA"
+                                    />
+                                    <Text style={styles.durationBadgeText}>
+                                        Duration
+                                    </Text>
+                                </View>
+                            )}
                         </View>
+
+                        {hasDurationStandard(selectedExercise.slug) &&
+                            activeRank && (
+                                <>
+                                    <View style={styles.progressTrack}>
+                                        <View
+                                            style={[
+                                                styles.progressFill,
+                                                {
+                                                    width: `${Math.round(activeRank.progressToNext * 100)}%`,
+                                                    backgroundColor:
+                                                    activeRank.tier.color,
+                                                },
+                                            ]}
+                                        />
+                                    </View>
+
+                                    <View style={styles.progressFooter}>
+                                        <Text style={styles.progressText}>
+                                            {Math.round(
+                                                activeRank.progressToNext * 100,
+                                            )}
+                                            %
+                                        </Text>
+                                        <Text style={styles.progressText}>
+                                            {activeRank.nextTier
+                                                ? `Next: ${activeRank.nextTier.name} (+${formatDuration(activeRank.secondsToNextTier ?? 0)})`
+                                                : 'Max Tier Reached'}
+                                        </Text>
+                                    </View>
+                                </>
+                            )}
                     </View>
                 ) : (
                     selectedExercise &&

@@ -193,3 +193,32 @@ export const SUPPLEMENTAL_EXERCISE_STANDARDS: Record<string, ExerciseStandard> =
 export function getDefaultPrimaryMuscles(slug: string): TargetMuscle[] {
     return DEFAULT_EXERCISE_ANATOMY[slug]?.primary ?? [];
 }
+
+export interface DurationStandard {
+    slug: string;
+    /** 7 effective-second thresholds matching Foal -> Sleipnir */
+    male: [number, number, number, number, number, number, number];
+    female: [number, number, number, number, number, number, number];
+}
+
+/**
+ * Isometric hold standards (seconds).
+ * Never affects 5-pattern Overall Rank; powers Body Map (Core) & Log hold badges.
+ * Cardio exercises stay unranked on purpose.
+ */
+export const DURATION_STANDARDS: Record<string, DurationStandard> = {
+    plank: {
+        slug: 'plank',
+        male: [0, 30, 60, 120, 180, 240, 300],
+        female: [0, 25, 50, 95, 145, 200, 255],
+    },
+    'dead-hang': {
+        slug: 'dead-hang',
+        male: [0, 20, 45, 75, 105, 150, 210],
+        female: [0, 15, 35, 60, 90, 125, 175],
+    },
+};
+
+export function hasDurationStandard(slug: string): boolean {
+    return slug in DURATION_STANDARDS;
+}

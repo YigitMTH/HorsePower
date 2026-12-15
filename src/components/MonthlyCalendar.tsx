@@ -212,16 +212,6 @@ export function MonthlyCalendar({
                     />
                     <Text style={styles.legendText}>Missed</Text>
                 </View>
-
-                <View style={styles.legendItem}>
-                    <View
-                        style={[
-                            styles.legendDot,
-                            { backgroundColor: '#64748B' },
-                        ]}
-                    />
-                    <Text style={styles.legendText}>Skip</Text>
-                </View>
             </View>
         </View>
     );

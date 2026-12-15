@@ -1,6 +1,7 @@
 import {
     BODY_REGION_LABELS,
     BODY_REGION_ORDER,
+    DURATION_STANDARDS,
     SUPPLEMENTAL_EXERCISE_STANDARDS,
 } from '../data/exerciseAnatomy';
 import {
@@ -26,6 +27,7 @@ import {
     SlotRankSummary,
     WorkoutSet,
 } from '../types';
+
 
 function roundTo(value: number, decimals = 1): number {
     const factor = Math.pow(10, decimals);
@@ -256,14 +258,112 @@ export function calculateBestRankForExercise(
     options?: RankCalculationOptions,
 ): RankResult {
     if (exercise.trackingMode === 'duration') {
-        return calculateRankFrom1RM({
-            exerciseSlug: exercise.slug,
+        const durStandard = DURATION_STANDARDS[exercise.slug];
+        if (!durStandard) {
+            return calculateRankFrom1RM({
+                exerciseSlug: exercise.slug,
+                estimated1RmKg: 0,
+                bodyweightKg: currentBodyweightKg,
+                targetBodyweightKg: currentBodyweightKg,
+                gender,
+                loadType: exercise.loadType,
+            });
+        }
+
+        let bestEffectiveSeconds = 0;
+        for (const set of sets) {
+            if (
+                set.exerciseId !== exercise.id ||
+                !set.durationSeconds ||
+                set.durationSeconds <= 0
+            ) {
+                continue;
+            }
+            if (
+                options?.sinceDate &&
+                !isOnOrAfter(set.performedAt, options.sinceDate)
+            ) {
+                continue;
+            }
+            const bwSnapshot =
+                set.bodyweightKg > 0 ? set.bodyweightKg : currentBodyweightKg;
+            const addedMultiplier =
+                set.weightKg > 0 && bwSnapshot > 0
+                    ? 1 + set.weightKg / bwSnapshot
+                    : 1;
+            const effectiveSecs = Math.round(
+                set.durationSeconds * addedMultiplier,
+            );
+            if (effectiveSecs > bestEffectiveSeconds) {
+                bestEffectiveSeconds = effectiveSecs;
+            }
+        }
+
+        const thresholds = durStandard[gender];
+        let tierIndex = 0;
+        for (let i = 0; i < thresholds.length; i++) {
+            if (bestEffectiveSeconds >= thresholds[i]) {
+                tierIndex = i;
+            } else {
+                break;
+            }
+        }
+
+        const tier = RANK_TIERS[tierIndex];
+        const isMaxTier = tierIndex === RANK_TIERS.length - 1;
+        const nextTier = isMaxTier ? null : RANK_TIERS[tierIndex + 1];
+
+        let progressToNext = 1;
+        let secondsToNextTier = 0;
+        let continuousScore = tier.level;
+
+        if (isMaxTier) {
+            const prevSpan = thresholds[tierIndex] - thresholds[tierIndex - 1];
+            const headroom =
+                prevSpan > 0
+                    ? Math.max(
+                        0,
+                        (bestEffectiveSeconds - thresholds[tierIndex]) /
+                        prevSpan,
+                    )
+                    : 0;
+            continuousScore = Math.min(
+                MAX_SLOT_SCORE,
+                roundTo(tier.level + headroom, 3),
+            );
+        } else {
+            const currentMin = thresholds[tierIndex];
+            const nextMin = thresholds[tierIndex + 1];
+            const span = nextMin - currentMin;
+            const clamped = Math.min(
+                0.999,
+                Math.max(
+                    0,
+                    span > 0 ? (bestEffectiveSeconds - currentMin) / span : 0,
+                ),
+            );
+            progressToNext = roundTo(clamped, 3);
+            continuousScore = Math.min(
+                MAX_SLOT_SCORE,
+                roundTo(tier.level + clamped, 3),
+            );
+            secondsToNextTier = Math.max(
+                0,
+                Math.ceil(nextMin - bestEffectiveSeconds),
+            );
+        }
+
+        return {
+            tier,
+            nextTier,
             estimated1RmKg: 0,
-            bodyweightKg: currentBodyweightKg,
-            targetBodyweightKg: currentBodyweightKg,
-            gender,
-            loadType: exercise.loadType,
-        });
+            bodyweightRatio: 0,
+            continuousScore,
+            progressToNext,
+            kgToNextTier: 0,
+            effectiveDurationSeconds: bestEffectiveSeconds,
+            secondsToNextTier,
+        };
     }
 
     let bestRank: RankResult | null = null;
@@ -272,22 +372,25 @@ export function calculateBestRankForExercise(
         if (set.exerciseId !== exercise.id || set.reps <= 0) {
             continue;
         }
-        if (options?.sinceDate && !isOnOrAfter(set.performedAt, options.sinceDate)) {
+        if (
+            options?.sinceDate &&
+            !isOnOrAfter(set.performedAt, options.sinceDate)
+        ) {
             continue;
         }
 
         const bwSnapshot =
             set.bodyweightKg > 0 ? set.bodyweightKg : currentBodyweightKg;
-        const set1Rm = calculateSet1RM(
+        const estimated1RmKg = calculateSet1RM(
             set.weightKg,
             set.reps,
             exercise.loadType,
             bwSnapshot,
         );
 
-        const rank = calculateRankFrom1RM({
+        const candidate = calculateRankFrom1RM({
             exerciseSlug: exercise.slug,
-            estimated1RmKg: set1Rm,
+            estimated1RmKg,
             bodyweightKg: bwSnapshot,
             targetBodyweightKg: currentBodyweightKg,
             gender,
@@ -296,28 +399,26 @@ export function calculateBestRankForExercise(
 
         if (
             !bestRank ||
-            rank.continuousScore > bestRank.continuousScore ||
-            (rank.continuousScore === bestRank.continuousScore &&
-                rank.estimated1RmKg > bestRank.estimated1RmKg)
+            candidate.continuousScore > bestRank.continuousScore ||
+            (candidate.continuousScore === bestRank.continuousScore &&
+                candidate.estimated1RmKg > bestRank.estimated1RmKg)
         ) {
-            bestRank = rank;
+            bestRank = candidate;
         }
     }
 
-    if (bestRank) {
-        return bestRank;
-    }
-
-    return calculateRankFrom1RM({
-        exerciseSlug: exercise.slug,
-        estimated1RmKg: 0,
-        bodyweightKg: currentBodyweightKg,
-        targetBodyweightKg: currentBodyweightKg,
-        gender,
-        loadType: exercise.loadType,
-    });
+    return (
+        bestRank ??
+        calculateRankFrom1RM({
+            exerciseSlug: exercise.slug,
+            estimated1RmKg: 0,
+            bodyweightKg: currentBodyweightKg,
+            targetBodyweightKg: currentBodyweightKg,
+            gender,
+            loadType: exercise.loadType,
+        })
+    );
 }
-
 function getMaxAllowedLevel(filledSlotsCount: number): number {
     if (filledSlotsCount >= 5) return 7; // Up to Sleipnir
     if (filledSlotsCount >= 3) return 5; // Up to Clydesdale
@@ -507,16 +608,17 @@ export function calculateBodyRegionRanks(
     >();
 
     for (const exercise of exercises) {
-        if (
-            exercise.muscleGroup === 'full_body' ||
-            exercise.trackingMode === 'duration'
-        ) {
+        if (exercise.muscleGroup === 'full_body') {
             continue;
         }
 
         const region = exercise.muscleGroup as BodyRegion;
         const rank = exerciseRanks[exercise.slug];
-        if (!rank || rank.estimated1RmKg <= 0) {
+        const hasStrengthScore = Boolean(rank && rank.estimated1RmKg > 0);
+        const hasDurationScore = Boolean(
+            rank && (rank.effectiveDurationSeconds ?? 0) > 0,
+        );
+        if (!rank || (!hasStrengthScore && !hasDurationScore)) {
             continue;
         }
 

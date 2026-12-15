@@ -7,8 +7,8 @@ import {
     BodySide,
 } from '../data/bodySilhouettePaths';
 import { RANK_TIERS } from '../data/rankStandards';
+import { formatDuration, formatWeight } from '../utils/units';
 import { BodyRegion, BodyRegionRankSummary, WeightUnit } from '../types';
-import { formatWeight } from '../utils/units';
 
 interface BodyRankMapProps {
     regions: BodyRegionRankSummary[];
@@ -292,25 +292,29 @@ export function BodyRankMap({
                         </View>
 
                         {activeSummary.rank ? (
-                            <View
-                                style={[
-                                    styles.tierPill,
-                                    {
-                                        backgroundColor: `${activeSummary.rank.tier.color}22`,
-                                        borderColor: activeSummary.rank.tier.color,
-                                    },
-                                ]}
-                            >
-                                <Text
-                                    style={[
-                                        styles.tierPillText,
-                                        { color: activeSummary.rank.tier.color },
-                                    ]}
-                                >
-                                    Tier {activeSummary.rank.tier.level} ·{' '}
-                                    {activeSummary.rank.tier.name}
+                            (activeSummary.rank.effectiveDurationSeconds ?? 0) > 0 ? (
+                                <Text style={styles.detailStats}>
+                                    Best Hold:{' '}
+                                    <Text style={styles.detailHighlight}>
+                                        {formatDuration(
+                                            activeSummary.rank
+                                                .effectiveDurationSeconds ?? 0,
+                                        )}
+                                    </Text>{' '}
+                                    (Weighted-adjusted)
                                 </Text>
-                            </View>
+                            ) : (
+                                <Text style={styles.detailStats}>
+                                    Best Est. 1RM:{' '}
+                                    <Text style={styles.detailHighlight}>
+                                        {formatWeight(
+                                            activeSummary.rank.estimated1RmKg,
+                                            unit,
+                                        )}
+                                    </Text>{' '}
+                                    ({activeSummary.rank.bodyweightRatio}x BW)
+                                </Text>
+                            )
                         ) : (
                             <Text style={styles.unloggedTag}>Unlogged</Text>
                         )}

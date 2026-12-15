@@ -121,7 +121,6 @@ export function buildCalendarLookupMaps(
     for (const tpl of templates) {
         templateById.set(tpl.id, tpl);
         if (tpl.dayOfWeek !== null) {
-            // First template assigned to that weekday wins if duplicates exist
             if (!weeklyByDow.has(tpl.dayOfWeek)) {
                 weeklyByDow.set(tpl.dayOfWeek, tpl);
             }
@@ -183,15 +182,14 @@ export function resolveCalendarDay(
             }
         }
     } else if (weeklyTemplate) {
-        effectiveTemplate = weeklyTemplate;
-        if (weeklyTemplate.isRestDay) {
-            isRestEffective = true;
-        } else {
-            // Only flag past days as missed if the template already existed on that date
-            const templateCreatedKey = toCalendarDateKey(
-                weeklyTemplate.createdAt,
-            );
-            canCountAsMissed = dateKey >= templateCreatedKey;
+        const templateCreatedKey = toCalendarDateKey(weeklyTemplate.createdAt);
+        if (!isPast || dateKey >= templateCreatedKey) {
+            effectiveTemplate = weeklyTemplate;
+            if (weeklyTemplate.isRestDay) {
+                isRestEffective = true;
+            } else {
+                canCountAsMissed = true;
+            }
         }
     }
 
@@ -284,7 +282,7 @@ export function calculateCalendarStreaks(
         };
     }
 
-    // 1. Rest-safe Plan Streak (workouts completed without missing a scheduled training day)
+    // 1. Rest-safe Plan Streak
     let planStreak = 0;
     let consecutiveIdleDays = 0;
     const todayDate = parseCalendarDateKey(todayKey);
@@ -310,7 +308,6 @@ export function calculateCalendarStreaks(
             continue;
         }
 
-        // Today hasn't ended yet — never break on today
         if (back === 0) {
             continue;
         }
@@ -319,7 +316,6 @@ export function calculateCalendarStreaks(
             break;
         }
 
-        // If user has no weekly schedule yet, allow up to 4 rest/off days between sessions
         if (!maps.hasScheduledWorkouts) {
             consecutiveIdleDays += 1;
             if (consecutiveIdleDays > 4) {
@@ -328,7 +324,7 @@ export function calculateCalendarStreaks(
         }
     }
 
-    // 2. Weekly Streak (consecutive Mon-Sun weeks with >= 1 logged set)
+    // 2. Weekly Streak
     const activeWeeks = new Set<string>();
     for (const [dateKey, count] of maps.setCountByDay.entries()) {
         if (count > 0) {
@@ -339,8 +335,6 @@ export function calculateCalendarStreaks(
     let weeklyStreak = 0;
     const currentWeekStart = parseCalendarDateKey(getWeekStartKey(todayDate));
     const currentWeekKey = toCalendarDateKey(currentWeekStart);
-
-    // If current week hasn't been logged yet, start checking from last week
     let weekOffset = activeWeeks.has(currentWeekKey) ? 0 : 1;
 
     while (weekOffset < 104) {

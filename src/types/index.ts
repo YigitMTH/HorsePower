@@ -193,6 +193,10 @@ export interface RankResult {
     progressToNext: number;
     /** Remaining 1RM kg needed for next tier at current bodyweight (0 if max tier reached) */
     kgToNextTier: number;
+    /** Effective best duration in seconds for ranked isometric holds (Plank, Dead Hang) */
+    effectiveDurationSeconds?: number;
+    /** Remaining effective seconds needed for next tier (duration-ranked holds only) */
+    secondsToNextTier?: number;
 }
 
 export interface SlotRankSummary {

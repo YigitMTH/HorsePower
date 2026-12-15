@@ -608,16 +608,17 @@ export function HistoryScreen({ navigation }: Props) {
                                 {formatFullDateLabel(selectedDay.dateKey)}
                             </Text>
                             <Text style={styles.dayCardPlanTitle}>
-                                {selectedDay.status === 'cancelled'
-                                    ? 'Session cancelled for this date'
+                                {selectedDay.setCount > 0
+                                    ? selectedDay.effectiveTemplate &&
+                                    !selectedDay.effectiveTemplate.isRestDay
+                                        ? `${selectedDay.effectiveTemplate.name} · ${selectedDay.setCount} ${selectedDay.setCount === 1 ? 'set' : 'sets'}`
+                                        : `${selectedDay.setCount} ${selectedDay.setCount === 1 ? 'set' : 'sets'} logged`
                                     : selectedDay.status === 'rest'
                                         ? selectedDay.effectiveTemplate?.name ??
                                         'Rest & Recovery Day'
                                         : selectedDay.effectiveTemplate
                                             ? selectedDay.effectiveTemplate.name
-                                            : selectedDay.setCount > 0
-                                                ? `${selectedDay.setCount} ${selectedDay.setCount === 1 ? 'set' : 'sets'} logged (Freestyle)`
-                                                : 'No session scheduled'}
+                                            : 'No session scheduled'}
                             </Text>
                         </View>
 
@@ -633,89 +634,72 @@ export function HistoryScreen({ navigation }: Props) {
                         </Pressable>
                     </View>
 
-                    {/* Quick Day Override Controls */}
-                    <View style={styles.dayActionRow}>
-                        <Pressable
-                            style={[
-                                styles.dayActionBtn,
-                                swappingDay && styles.dayActionBtnActive,
-                            ]}
-                            onPress={() => setSwappingDay((v) => !v)}
-                        >
-                            <Ionicons
-                                name="swap-horizontal"
-                                size={14}
-                                color="#67C5AF"
-                            />
-                            <Text style={styles.dayActionText}>
-                                {selectedDay.effectiveTemplate &&
-                                !selectedDay.effectiveTemplate.isRestDay
-                                    ? 'Swap Plan'
-                                    : 'Assign Plan'}
-                            </Text>
-                        </Pressable>
-
-                        <Pressable
-                            style={[
-                                styles.dayActionBtn,
-                                selectedDay.status === 'rest' &&
-                                styles.dayActionBtnPurple,
-                            ]}
-                            onPress={() =>
-                                handleOverrideDay(selectedDay.dateKey, 'rest')
-                            }
-                        >
-                            <Ionicons
-                                name="moon-outline"
-                                size={14}
-                                color="#A78BFA"
-                            />
-                            <Text style={styles.dayActionText}>Rest</Text>
-                        </Pressable>
-
-                        {(selectedDay.effectiveTemplate ||
-                                selectedDay.status === 'missed' ||
-                                selectedDay.status === 'planned') &&
-                            selectedDay.status !== 'cancelled' && (
-                                <Pressable
-                                    style={styles.dayActionBtn}
-                                    onPress={() =>
-                                        handleOverrideDay(
-                                            selectedDay.dateKey,
-                                            'cancelled',
-                                        )
-                                    }
-                                >
-                                    <Ionicons
-                                        name="close-circle-outline"
-                                        size={14}
-                                        color="#F43F5E"
-                                    />
-                                    <Text style={styles.dayActionText}>
-                                        Cancel
-                                    </Text>
-                                </Pressable>
-                            )}
-
-                        {selectedDay.hasOverride && (
+                    {/* Quick Day Override Controls (hidden on days with logged sets) */}
+                    {selectedDay.setCount === 0 && (
+                        <View style={styles.dayActionRow}>
                             <Pressable
-                                style={styles.dayActionBtn}
+                                style={[
+                                    styles.dayActionBtn,
+                                    swappingDay && styles.dayActionBtnActive,
+                                ]}
+                                onPress={() => setSwappingDay((v) => !v)}
+                            >
+                                <Ionicons
+                                    name="swap-horizontal"
+                                    size={14}
+                                    color="#67C5AF"
+                                />
+                                <Text style={styles.dayActionText}>
+                                    {selectedDay.effectiveTemplate &&
+                                    !selectedDay.effectiveTemplate.isRestDay
+                                        ? 'Swap Plan'
+                                        : 'Assign Plan'}
+                                </Text>
+                            </Pressable>
+
+                            <Pressable
+                                style={[
+                                    styles.dayActionBtn,
+                                    selectedDay.status === 'rest' &&
+                                    styles.dayActionBtnPurple,
+                                ]}
                                 onPress={() =>
-                                    handleResetOverride(selectedDay.dateKey)
+                                    handleOverrideDay(
+                                        selectedDay.dateKey,
+                                        'rest',
+                                    )
                                 }
                             >
                                 <Ionicons
-                                    name="refresh"
+                                    name="moon-outline"
                                     size={14}
-                                    color="#F59E0B"
+                                    color="#A78BFA"
                                 />
-                                <Text style={styles.dayActionText}>Reset</Text>
+                                <Text style={styles.dayActionText}>Rest</Text>
                             </Pressable>
-                        )}
-                    </View>
+
+                            {selectedDay.hasOverride && (
+                                <Pressable
+                                    style={styles.dayActionBtn}
+                                    onPress={() =>
+                                        handleResetOverride(selectedDay.dateKey)
+                                    }
+                                >
+                                    <Ionicons
+                                        name="refresh"
+                                        size={14}
+                                        color="#F59E0B"
+                                    />
+                                    <Text style={styles.dayActionText}>
+                                        Reset
+                                    </Text>
+                                </Pressable>
+                            )}
+                        </View>
+                    )}
 
                     {/* Inline Swap / Assign Template Drawer */}
-                    {swappingDay && (
+                    {selectedDay.setCount === 0 && swappingDay && (
                         <View style={styles.swapBox}>
                             <Text style={styles.swapTitle}>
                                 Pick a plan for this date only:
@@ -874,8 +858,7 @@ export function HistoryScreen({ navigation }: Props) {
                 </View>
             ) : (
                 <Text style={styles.calendarHint}>
-                    Tap any date above to inspect, swap, cancel, or mark a Rest
-                    Day.
+                    Tap any date above to inspect, swap, or mark a Rest Day.
                 </Text>
             )}
 
