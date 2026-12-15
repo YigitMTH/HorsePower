@@ -21,6 +21,10 @@ import {
     WorkoutSetWithExercise,
 } from '../db/repositories';
 import {
+    calculateMilestones,
+    MilestoneProgress,
+} from '../engine/milestoneEngine';
+import {
     calculateBestRankForExercise,
     calculateBodyRegionRanks,
     calculateOverallRank,
@@ -68,6 +72,7 @@ function buildDerivedState(
     bestDurationByExercise: Record<string, number>;
     overallRank: OverallRankResult;
     bodyRegionRanks: BodyRegionRankSummary[];
+    milestones: MilestoneProgress[];
 } {
     const exercises = allExercises.filter((ex) => !ex.isArchived);
 
@@ -114,6 +119,12 @@ function buildDerivedState(
 
     const bodyRegionRanks = calculateBodyRegionRanks(allExercises, exerciseRanks);
 
+    const milestones = calculateMilestones({
+        exercises: allExercises,
+        sets: allSets,
+        overallRank,
+    });
+
     return {
         exercises,
         setsByExercise,
@@ -121,6 +132,7 @@ function buildDerivedState(
         bestDurationByExercise,
         overallRank,
         bodyRegionRanks,
+        milestones,
     };
 }
 
@@ -159,6 +171,7 @@ interface WorkoutStoreState {
     bestDurationByExercise: Record<string, number>;
     overallRank: OverallRankResult;
     bodyRegionRanks: BodyRegionRankSummary[];
+    milestones: MilestoneProgress[];
 
     hydrate: () => Promise<void>;
     logBodyweight: (
@@ -197,6 +210,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
     bestDurationByExercise: {},
     overallRank: EMPTY_OVERALL_RANK,
     bodyRegionRanks: [],
+    milestones: [],
 
     hydrate: async () => {
         if (get().loading) return;

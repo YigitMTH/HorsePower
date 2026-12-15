@@ -1,9 +1,14 @@
+import { Ionicons } from '@expo/vector-icons';
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { BodyRankMap } from '../components/BodyRankMap';
 import { ScreenShell } from '../components/ScreenShell';
 import { ALL_RANK_SLOTS, RANK_SLOT_LABELS } from '../data/rankStandards';
+import {
+    formatMilestoneMetric,
+    MilestoneId,
+} from '../engine/milestoneEngine';
 import { useDockInset } from '../hooks/useDockInset';
 import { RootTabParamList } from '../navigation/types';
 import { useWorkoutStore } from '../store/useWorkoutStore';
@@ -12,12 +17,23 @@ import { formatWeight } from '../utils/units';
 
 type RanksViewMode = 'patterns' | 'body_map';
 type Props = BottomTabScreenProps<RootTabParamList, 'Ranks'>;
+type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
+
+const MILESTONE_ICONS: Record<MilestoneId, IoniconName> = {
+    iron_trifecta: 'barbell-outline',
+    workhorse: 'flame-outline',
+    heavy_haul: 'layers-outline',
+    outrider: 'calendar-outline',
+    long_stride: 'stopwatch-outline',
+    full_harness: 'shield-checkmark-outline',
+};
 
 export function RanksScreen({ navigation }: Props) {
     const [viewMode, setViewMode] = useState<RanksViewMode>('patterns');
 
     const overallRank = useWorkoutStore((s) => s.overallRank);
     const bodyRegionRanks = useWorkoutStore((s) => s.bodyRegionRanks);
+    const milestones = useWorkoutStore((s) => s.milestones);
     const exercises = useWorkoutStore((s) => s.exercises);
     const profile = useWorkoutStore((s) => s.profile);
     const { contentBottomPadding } = useDockInset();
@@ -284,14 +300,110 @@ export function RanksScreen({ navigation }: Props) {
                             );
                         })}
 
-                        {/* Horse Benchmarks Teaser */}
-                        <View style={styles.teaserCard}>
-                            <Text style={styles.sectionTitle}>HORSE BENCHMARKS</Text>
-                            <Text style={styles.emptySlotHint}>
-                                Real-horse strength and session tonnage milestones (Shetland
-                                Pony 1RM, Clydesdale tonnage) are coming right after this.
-                            </Text>
-                        </View>
+                        {/* Stable Milestones */}
+                        <Text style={styles.sectionTitle}>STABLE MILESTONES</Text>
+
+                        {milestones.map((item) => {
+                            const currentText =
+                                item.currentLabelOverride ??
+                                formatMilestoneMetric(
+                                    item.currentValue,
+                                    item.formatKind,
+                                    unit,
+                                );
+                            const targetText = item.isMaxed
+                                ? 'Max Tier Reached'
+                                : `Next: ${
+                                    item.nextLabelOverride ??
+                                    formatMilestoneMetric(
+                                        item.nextTarget ?? 0,
+                                        item.formatKind,
+                                        unit,
+                                    )
+                                }`;
+
+                            return (
+                                <View key={item.id} style={styles.card}>
+                                    <View style={styles.milestoneHeader}>
+                                        <View
+                                            style={[
+                                                styles.milestoneIconBox,
+                                                {
+                                                    backgroundColor: `${item.accentColor}1F`,
+                                                    borderColor: `${item.accentColor}55`,
+                                                },
+                                            ]}
+                                        >
+                                            <Ionicons
+                                                name={MILESTONE_ICONS[item.id]}
+                                                size={18}
+                                                color={item.accentColor}
+                                            />
+                                        </View>
+
+                                        <View style={{ flex: 1 }}>
+                                            <Text style={styles.milestoneTitle}>
+                                                {item.title}
+                                            </Text>
+                                            <Text style={styles.milestoneSub}>
+                                                {item.subtitle}
+                                            </Text>
+                                        </View>
+
+                                        <View
+                                            style={[
+                                                styles.levelPill,
+                                                {
+                                                    backgroundColor: `${item.accentColor}22`,
+                                                    borderColor: item.accentColor,
+                                                },
+                                            ]}
+                                        >
+                                            <Text
+                                                style={[
+                                                    styles.levelPillText,
+                                                    { color: item.accentColor },
+                                                ]}
+                                            >
+                                                {item.isMaxed
+                                                    ? 'MAX'
+                                                    : `Lv. ${item.level}`}
+                                            </Text>
+                                        </View>
+                                    </View>
+
+                                    <View style={styles.milestoneValueRow}>
+                                        <Text style={styles.milestoneCurrent}>
+                                            {currentText}
+                                        </Text>
+                                        <Text style={styles.milestoneTarget}>
+                                            {targetText}
+                                        </Text>
+                                    </View>
+
+                                    <View style={styles.progressTrack}>
+                                        <View
+                                            style={[
+                                                styles.progressFill,
+                                                {
+                                                    width: `${Math.round(item.progress * 100)}%`,
+                                                    backgroundColor: item.accentColor,
+                                                },
+                                            ]}
+                                        />
+                                    </View>
+
+                                    <View style={styles.progressFooter}>
+                                        <Text style={styles.progressText}>
+                                            {item.percent}%
+                                        </Text>
+                                        <Text style={styles.progressText}>
+                                            {item.level}/{item.maxLevel} tiers
+                                        </Text>
+                                    </View>
+                                </View>
+                            );
+                        })}
                     </>
                 )}
             </ScrollView>
@@ -402,7 +514,7 @@ const styles = StyleSheet.create({
         fontSize: 12,
         fontWeight: '700',
         letterSpacing: 0.8,
-        marginTop: 4,
+        marginTop: 6,
     },
     card: {
         backgroundColor: '#1E293B',
@@ -463,6 +575,55 @@ const styles = StyleSheet.create({
         fontSize: 12,
         fontWeight: '800',
     },
+    milestoneHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    milestoneIconBox: {
+        width: 34,
+        height: 34,
+        borderRadius: 10,
+        borderWidth: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    milestoneTitle: {
+        color: '#F8FAFC',
+        fontSize: 15,
+        fontWeight: '800',
+    },
+    milestoneSub: {
+        color: '#94A3B8',
+        fontSize: 11,
+        marginTop: 1,
+    },
+    levelPill: {
+        borderWidth: 1,
+        borderRadius: 999,
+        paddingHorizontal: 9,
+        paddingVertical: 3,
+    },
+    levelPillText: {
+        fontSize: 11,
+        fontWeight: '800',
+    },
+    milestoneValueRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'baseline',
+        gap: 8,
+    },
+    milestoneCurrent: {
+        color: '#F8FAFC',
+        fontSize: 16,
+        fontWeight: '800',
+    },
+    milestoneTarget: {
+        color: '#94A3B8',
+        fontSize: 12,
+        fontWeight: '600',
+    },
     progressTrack: {
         height: 9,
         borderRadius: 999,
@@ -481,14 +642,5 @@ const styles = StyleSheet.create({
         color: '#94A3B8',
         fontSize: 12,
         fontWeight: '600',
-    },
-    teaserCard: {
-        backgroundColor: '#1E293B',
-        borderRadius: 14,
-        padding: 14,
-        borderWidth: 1,
-        borderColor: '#334155',
-        gap: 6,
-        marginTop: 4,
     },
 });
