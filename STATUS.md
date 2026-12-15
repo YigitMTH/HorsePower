@@ -1,22 +1,28 @@
 # HorsePower — Project Status
 
-**Current Version:** v0.1.2  
-**Stack:** React Native (Expo / TypeScript), SQLite (`expo-sqlite`), Gemini API (BYOK — planned)
+**Current Version:** v0.2.0  
+**Stack:** React Native (Expo / TypeScript), Zustand, React Navigation, `react-native-svg`, SQLite (`expo-sqlite`), Gemini API (BYOK — planned)
 
-## Next Up (v0.2.0 — Floating Dock Architecture & Training Utilities)
-- [ ] Shared state architecture (`WorkoutStoreContext` + single-pass `setsByExercise` memoization) and independent `RestTimerContext` (`targetEndTime` + `AppState` sync)
-- [ ] 4-tab bottom floating dock (`@react-navigation/bottom-tabs` via `npx expo install`, `useDockInset()` dynamic bottom padding, keyboard layout handling): **Log**, **Ranks**, **History/Plan** (`Templates | Logbook` toggle), and **Profile**
-- [ ] Expanded offline exercise library (30–40 exercises) & custom exercise creation (`rank_slot = NULL` support)
-- [ ] Weekly workout planner & full workout history view
-- [ ] **Horse Benchmarks:** Real-horse strength & volume goals (e.g., Shetland pony 1RM, Clydesdale session tonnage)
-- [ ] Local JSON / DB Export & Import backup utility
-- [ ] UI-boundary `kg` / `lb` display toggle (keeping SQLite & `rankEngine` strictly `kg`) and `body_metrics` progress tracking
+## Next Up (v0.2.1 Polish & v0.3.0 — Calorie Lens & Health Connect)
+- [ ] **v0.2.1 Polish:** Native `.json` file export/import (`expo-file-system`, `expo-sharing`, `expo-document-picker`) for plug-and-play backup files
+- [ ] **v0.3.0 — Calorie Lens:** Camera + image downscaling + pre-selection chips + Gemini JSON `responseSchema` + Barcode w/ local `custom_foods` fallback + `meals` table
+- [ ] **v0.3.0 — Step Counter / Android Health Connect:** Optional net calorie balance & distance/conditioning benchmarks
+- [ ] **v0.3.0 — Build & Docs:** BYOK `.env` / SecureStore setup docs and EAS Development Build migration
 
 ## Roadmap
-- **v0.3.0:** Calorie Lens (Camera + image downscaling + pre-selection chips + Gemini JSON `responseSchema` + Barcode w/ local `custom_foods` fallback + `meals` table), Step Counter / Android Health Connect integration (optional net calorie balance & horse distance/feed benchmarks), BYOK `.env` / SecureStore setup docs, and EAS Development Build migration
 - **v0.4.0:** AI Coach (local 14–30 day training/macro context summarizer) + custom mascot mood system, drawn rank badges & Linear B easter egg mode
 
 ## Release History
+
+### v0.2.0 — Floating Dock Architecture, Body Map, Calendar & Training Utilities
+- [x] Migrated app state to Zustand (`src/store/useWorkoutStore.ts`) with single-pass derived selectors (`setsByExercise`, `exerciseRanks`, `bodyRegionRanks`, `milestones`) and added an independent background-safe `RestTimerContext` (`targetEndTime` + `AppState` sync)
+- [x] Built 4-tab floating dock navigation (`Log`, `Ranks`, `History`, `Profile`) with `useDockInset()` dynamic padding, opaque bottom navigation shield, and keyboard-aware hiding (`src/components/FloatingDockBar.tsx`, `src/components/ScreenShell.tsx`)
+- [x] Upgraded SQLite schema (`v3 → v5`) with `tracking_mode`, `tags`, `target_muscles`, `is_archived`, `duration_seconds`, `body_metrics`, `workout_templates`, `template_exercises`, and `calendar_overrides` (`src/db/database.ts`, `src/db/repositories.ts`)
+- [x] Expanded offline exercise library to 40 tagged exercises with searchable/filterable `ExercisePickerModal`, duration tracking mode, and weighted-adjusted isometric hold ranks (`Plank`, `Dead Hang`) that light up the Body Map without affecting the 5-pattern Overall Rank
+- [x] Built interactive Front/Back anatomical SVG **Body-to-Rank Map** (`src/data/bodySilhouettePaths.ts`, `src/components/BodyRankMap.tsx`) with direct `Ranks → Log` jumping
+- [x] Added 6 tiered **Stable Milestones** (`Iron Trifecta`, `Workhorse`, `Heavy Haul`, `Outrider`, `Long Stride`, `Full Harness`) with progress bars and percentage readouts (`src/engine/milestoneEngine.ts`)
+- [x] Built **History & Plan** with a 7-column monthly calendar (`src/components/MonthlyCalendar.tsx`, `src/engine/calendarEngine.ts`), rest-safe Plan & Weekly streaks, per-date schedule overrides (Swap/Assign Plan, Rest Day, Reset), embedded searchable/tag-filterable Logbook, and a Weekly Templates editor with starter Push/Pull/Legs split (`src/components/TemplateEditorModal.tsx`)
+- [x] Completed **Profile** utilities (`src/screens/ProfileScreen.tsx`): UI-boundary `kg / lb` display toggle (keeping SQLite & `rankEngine` strictly `kg`), `body_metrics` bodyweight history log with backfill dates & deltas, Custom Exercise Creator & Soft-Archive manager (`src/components/ExerciseManagerModal.tsx`), and slug-mapped atomic JSON Export/Import (`src/db/backup.ts`, `src/components/BackupModal.tsx`)
 
 ### v0.1.2 — Engine Polish, DB Sync & UI Safety
 - [x] Added Liftoff-inspired Sleipnir headroom (`MAX_SLOT_SCORE = 7.25`) so 4 strong Sleipnir patterns + 1 Bucephalus pattern can reach overall Sleipnir without allowing a single outlier to mask weak slots (`src/data/rankStandards.ts`, `src/engine/rankEngine.ts`)
