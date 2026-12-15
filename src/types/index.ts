@@ -172,6 +172,16 @@ export interface WorkoutTemplateWithExercises extends WorkoutTemplate {
     exercises: TemplateExercise[];
 }
 
+export type CalendarOverrideType = 'template' | 'rest' | 'cancelled';
+
+export interface CalendarOverride {
+    /** YYYY-MM-DD local calendar key */
+    dateKey: string;
+    overrideType: CalendarOverrideType;
+    templateId: number | null;
+    updatedAt: string;
+}
+
 export interface RankResult {
     tier: RankTier;
     nextTier: RankTier | null;

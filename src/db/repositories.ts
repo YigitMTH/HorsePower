@@ -2,6 +2,8 @@ import * as SQLite from 'expo-sqlite';
 import { calculateSet1RM } from '../engine/rankEngine';
 import {
     BodyMetric,
+    CalendarOverride,
+    CalendarOverrideType,
     Exercise,
     ExerciseTag,
     Gender,
@@ -85,6 +87,13 @@ interface TemplateExerciseRow {
     target_sets: number;
     target_reps: string;
     rest_seconds: number | null;
+}
+
+interface CalendarOverrideRow {
+    date_key: string;
+    override_type: CalendarOverrideType;
+    template_id: number | null;
+    updated_at: string;
 }
 
 export interface WorkoutSetWithExercise extends WorkoutSet {
@@ -186,6 +195,15 @@ function mapTemplateExercise(row: TemplateExerciseRow): TemplateExercise {
     };
 }
 
+function mapCalendarOverride(row: CalendarOverrideRow): CalendarOverride {
+    return {
+        dateKey: row.date_key,
+        overrideType: row.override_type,
+        templateId: row.template_id,
+        updatedAt: row.updated_at,
+    };
+}
+
 // ============================================================================
 // Internal transaction helpers (never call withTransactionAsync inside these)
 // ============================================================================
@@ -196,16 +214,16 @@ async function syncProfileBodyweightInTx(
 ): Promise<void> {
     const latest = await db.getFirstAsync<{ weight_kg: number }>(
         `SELECT weight_kg
-     FROM body_metrics
-     ORDER BY date_key DESC, id DESC
-     LIMIT 1`,
+         FROM body_metrics
+         ORDER BY date_key DESC, id DESC
+             LIMIT 1`,
     );
 
     if (latest) {
         await db.runAsync(
             `UPDATE user_profile
-       SET bodyweight_kg = ?, updated_at = ?
-       WHERE id = 1`,
+             SET bodyweight_kg = ?, updated_at = ?
+             WHERE id = 1`,
             [latest.weight_kg, updatedAt],
         );
     }
@@ -222,11 +240,11 @@ async function upsertBodyweightInTx(
 
     await db.runAsync(
         `INSERT INTO body_metrics (date_key, weight_kg, recorded_at, notes)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(date_key) DO UPDATE SET
-       weight_kg = excluded.weight_kg,
-       recorded_at = excluded.recorded_at,
-       notes = COALESCE(excluded.notes, body_metrics.notes)`,
+         VALUES (?, ?, ?, ?)
+             ON CONFLICT(date_key) DO UPDATE SET
+            weight_kg = excluded.weight_kg,
+                                          recorded_at = excluded.recorded_at,
+                                          notes = COALESCE(excluded.notes, body_metrics.notes)`,
         [dateKey, roundedKg, recordedAt, notes],
     );
 
@@ -255,9 +273,9 @@ export async function getBodyMetrics(limit = 90): Promise<BodyMetric[]> {
     const db = await getDatabase();
     const rows = await db.getAllAsync<BodyMetricRow>(
         `SELECT id, date_key, weight_kg, recorded_at, notes
-     FROM body_metrics
-     ORDER BY date_key DESC, id DESC
-     LIMIT ?`,
+         FROM body_metrics
+         ORDER BY date_key DESC, id DESC
+             LIMIT ?`,
         [limit],
     );
     return rows.map(mapBodyMetric);
@@ -269,11 +287,6 @@ interface LogBodyweightParams {
     notes?: string | null;
 }
 
-/**
- * Single write gate for bodyweight updates.
- * Upserts into body_metrics by local YYYY-MM-DD key and syncs user_profile.bodyweight_kg
- * to the chronologically newest entry inside one atomic transaction.
- */
 export async function logBodyweight({
                                         weightKg,
                                         recordedAt = new Date().toISOString(),
@@ -283,15 +296,20 @@ export async function logBodyweight({
     let savedDateKey = toLocalDateKey(recordedAt);
 
     await db.withTransactionAsync(async () => {
-        savedDateKey = await upsertBodyweightInTx(db, weightKg, recordedAt, notes);
+        savedDateKey = await upsertBodyweightInTx(
+            db,
+            weightKg,
+            recordedAt,
+            notes,
+        );
     });
 
     const [profile, metricRow] = await Promise.all([
         getUserProfile(),
         db.getFirstAsync<BodyMetricRow>(
             `SELECT id, date_key, weight_kg, recorded_at, notes
-       FROM body_metrics
-       WHERE date_key = ?`,
+             FROM body_metrics
+             WHERE date_key = ?`,
             [savedDateKey],
         ),
     ]);
@@ -311,7 +329,9 @@ export async function deleteBodyMetric(id: number): Promise<UserProfile> {
             'SELECT COUNT(*) AS count FROM body_metrics',
         );
         if (!countRow || countRow.count <= 1) {
-            throw new Error('Cannot delete your last remaining bodyweight entry.');
+            throw new Error(
+                'Cannot delete your last remaining bodyweight entry.',
+            );
         }
 
         await db.runAsync('DELETE FROM body_metrics WHERE id = ?', [id]);
@@ -338,8 +358,8 @@ export async function updateUserPreferences({
 
     await db.runAsync(
         `UPDATE user_profile
-     SET gender = ?, unit = ?, updated_at = ?
-     WHERE id = 1`,
+         SET gender = ?, unit = ?, updated_at = ?
+         WHERE id = 1`,
         [nextGender, nextUnit, now],
     );
 
@@ -352,10 +372,6 @@ interface UpdateUserProfileParams {
     unit?: WeightUnit;
 }
 
-/**
- * Legacy-compatible combined updater; keeps body_metrics and user_profile in sync
- * atomically inside a single transaction.
- */
 export async function updateUserProfile({
                                             bodyweightKg,
                                             gender,
@@ -369,8 +385,8 @@ export async function updateUserProfile({
     await db.withTransactionAsync(async () => {
         await db.runAsync(
             `UPDATE user_profile
-       SET gender = ?, unit = ?, updated_at = ?
-       WHERE id = 1`,
+             SET gender = ?, unit = ?, updated_at = ?
+             WHERE id = 1`,
             [gender, unit, now],
         );
 
@@ -393,20 +409,20 @@ export async function getAllExercises(
     const whereClause = includeArchived ? '' : 'WHERE is_archived = 0';
     const rows = await db.getAllAsync<ExerciseRow>(
         `SELECT
-       id,
-       slug,
-       name,
-       muscle_group,
-       load_type,
-       tracking_mode,
-       rank_slot,
-       tags,
-       target_muscles,
-       is_custom,
-       is_archived
-     FROM exercises
-     ${whereClause}
-     ORDER BY is_custom ASC, id ASC`,
+             id,
+             slug,
+             name,
+             muscle_group,
+             load_type,
+             tracking_mode,
+             rank_slot,
+             tags,
+             target_muscles,
+             is_custom,
+             is_archived
+         FROM exercises
+                  ${whereClause}
+         ORDER BY is_custom ASC, id ASC`,
     );
 
     return rows.map(mapExercise);
@@ -440,18 +456,18 @@ export async function createCustomExercise({
 
     const result = await db.runAsync(
         `INSERT INTO exercises (
-       slug,
-       name,
-       muscle_group,
-       load_type,
-       tracking_mode,
-       rank_slot,
-       tags,
-       target_muscles,
-       is_custom,
-       is_archived
-     )
-     VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1, 0)`,
+            slug,
+            name,
+            muscle_group,
+            load_type,
+            tracking_mode,
+            rank_slot,
+            tags,
+            target_muscles,
+            is_custom,
+            is_archived
+        )
+         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1, 0)`,
         [
             uniqueSlug,
             trimmedName,
@@ -465,19 +481,19 @@ export async function createCustomExercise({
 
     const row = await db.getFirstAsync<ExerciseRow>(
         `SELECT
-       id,
-       slug,
-       name,
-       muscle_group,
-       load_type,
-       tracking_mode,
-       rank_slot,
-       tags,
-       target_muscles,
-       is_custom,
-       is_archived
-     FROM exercises
-     WHERE id = ?`,
+             id,
+             slug,
+             name,
+             muscle_group,
+             load_type,
+             tracking_mode,
+             rank_slot,
+             tags,
+             target_muscles,
+             is_custom,
+             is_archived
+         FROM exercises
+         WHERE id = ?`,
         [result.lastInsertRowId],
     );
 
@@ -488,10 +504,6 @@ export async function createCustomExercise({
     return mapExercise(row);
 }
 
-/**
- * Soft-archives or restores an exercise instead of hard-deleting it,
- * protecting historical workout_sets from ON DELETE CASCADE data loss.
- */
 export async function setExerciseArchived(
     id: number,
     archived: boolean,
@@ -512,7 +524,6 @@ interface LogWorkoutSetParams {
     weightKg?: number;
     reps?: number;
     durationSeconds?: number | null;
-    /** Optional bodyweight snapshot; defaults to current user_profile.bodyweight_kg */
     bodyweightKg?: number;
     notes?: string | null;
 }
@@ -560,16 +571,16 @@ export async function logWorkoutSet({
 
     const result = await db.runAsync(
         `INSERT INTO workout_sets (
-       exercise_id,
-       weight_kg,
-       reps,
-       duration_seconds,
-       bodyweight_kg,
-       estimated_1rm_kg,
-       performed_at,
-       notes
-     )
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            exercise_id,
+            weight_kg,
+            reps,
+            duration_seconds,
+            bodyweight_kg,
+            estimated_1rm_kg,
+            performed_at,
+            notes
+        )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [
             exerciseId,
             weightKg,
@@ -603,18 +614,18 @@ export async function getAllWorkoutSets(
     if (sinceDate) {
         const rows = await db.getAllAsync<WorkoutSetRow>(
             `SELECT
-         id,
-         exercise_id,
-         weight_kg,
-         reps,
-         duration_seconds,
-         bodyweight_kg,
-         estimated_1rm_kg,
-         performed_at,
-         notes
-       FROM workout_sets
-       WHERE performed_at >= ?
-       ORDER BY performed_at DESC, id DESC`,
+                 id,
+                 exercise_id,
+                 weight_kg,
+                 reps,
+                 duration_seconds,
+                 bodyweight_kg,
+                 estimated_1rm_kg,
+                 performed_at,
+                 notes
+             FROM workout_sets
+             WHERE performed_at >= ?
+             ORDER BY performed_at DESC, id DESC`,
             [sinceDate],
         );
         return rows.map(mapWorkoutSet);
@@ -622,17 +633,17 @@ export async function getAllWorkoutSets(
 
     const rows = await db.getAllAsync<WorkoutSetRow>(
         `SELECT
-       id,
-       exercise_id,
-       weight_kg,
-       reps,
-       duration_seconds,
-       bodyweight_kg,
-       estimated_1rm_kg,
-       performed_at,
-       notes
-     FROM workout_sets
-     ORDER BY performed_at DESC, id DESC`,
+             id,
+             exercise_id,
+             weight_kg,
+             reps,
+             duration_seconds,
+             bodyweight_kg,
+             estimated_1rm_kg,
+             performed_at,
+             notes
+         FROM workout_sets
+         ORDER BY performed_at DESC, id DESC`,
     );
 
     return rows.map(mapWorkoutSet);
@@ -644,23 +655,23 @@ export async function getRecentSets(
     const db = await getDatabase();
     const rows = await db.getAllAsync<WorkoutSetWithExerciseRow>(
         `SELECT
-       ws.id,
-       ws.exercise_id,
-       ws.weight_kg,
-       ws.reps,
-       ws.duration_seconds,
-       ws.bodyweight_kg,
-       ws.estimated_1rm_kg,
-       ws.performed_at,
-       ws.notes,
-       e.name AS exercise_name,
-       e.slug AS exercise_slug,
-       e.load_type AS exercise_load_type,
-       e.tracking_mode AS exercise_tracking_mode
-     FROM workout_sets ws
-     INNER JOIN exercises e ON e.id = ws.exercise_id
-     ORDER BY ws.performed_at DESC, ws.id DESC
-     LIMIT ?`,
+             ws.id,
+             ws.exercise_id,
+             ws.weight_kg,
+             ws.reps,
+             ws.duration_seconds,
+             ws.bodyweight_kg,
+             ws.estimated_1rm_kg,
+             ws.performed_at,
+             ws.notes,
+             e.name AS exercise_name,
+             e.slug AS exercise_slug,
+             e.load_type AS exercise_load_type,
+             e.tracking_mode AS exercise_tracking_mode
+         FROM workout_sets ws
+                  INNER JOIN exercises e ON e.id = ws.exercise_id
+         ORDER BY ws.performed_at DESC, ws.id DESC
+             LIMIT ?`,
         [limit],
     );
 
@@ -704,15 +715,15 @@ export async function getAllTemplatesWithExercises(): Promise<
     const [templateRows, itemRows] = await Promise.all([
         db.getAllAsync<WorkoutTemplateRow>(
             `SELECT id, name, day_of_week, is_rest_day, created_at, updated_at
-       FROM workout_templates
-       ORDER BY
-         CASE WHEN day_of_week IS NULL THEN 99 ELSE day_of_week END ASC,
-         id ASC`,
+             FROM workout_templates
+             ORDER BY
+                 CASE WHEN day_of_week IS NULL THEN 99 ELSE day_of_week END ASC,
+                 id ASC`,
         ),
         db.getAllAsync<TemplateExerciseRow>(
             `SELECT id, template_id, exercise_id, sort_order, target_sets, target_reps, rest_seconds
-       FROM template_exercises
-       ORDER BY template_id ASC, sort_order ASC, id ASC`,
+             FROM template_exercises
+             ORDER BY template_id ASC, sort_order ASC, id ASC`,
         ),
     ]);
 
@@ -771,8 +782,8 @@ export async function saveWorkoutTemplate({
         if (id) {
             await db.runAsync(
                 `UPDATE workout_templates
-         SET name = ?, day_of_week = ?, is_rest_day = ?, updated_at = ?
-         WHERE id = ?`,
+                 SET name = ?, day_of_week = ?, is_rest_day = ?, updated_at = ?
+                 WHERE id = ?`,
                 [trimmedName, dayOfWeek, isRestDay ? 1 : 0, now, id],
             );
             await db.runAsync(
@@ -783,7 +794,7 @@ export async function saveWorkoutTemplate({
         } else {
             const result = await db.runAsync(
                 `INSERT INTO workout_templates (name, day_of_week, is_rest_day, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)`,
+                 VALUES (?, ?, ?, ?, ?)`,
                 [trimmedName, dayOfWeek, isRestDay ? 1 : 0, now, now],
             );
             templateId = result.lastInsertRowId;
@@ -794,14 +805,14 @@ export async function saveWorkoutTemplate({
                 const item = exercises[index];
                 await db.runAsync(
                     `INSERT INTO template_exercises (
-             template_id,
-             exercise_id,
-             sort_order,
-             target_sets,
-             target_reps,
-             rest_seconds
-           )
-           VALUES (?, ?, ?, ?, ?, ?)`,
+                        template_id,
+                        exercise_id,
+                        sort_order,
+                        target_sets,
+                        target_reps,
+                        rest_seconds
+                    )
+                     VALUES (?, ?, ?, ?, ?, ?)`,
                     [
                         templateId,
                         item.exerciseId,
@@ -826,4 +837,59 @@ export async function saveWorkoutTemplate({
 export async function deleteWorkoutTemplate(id: number): Promise<void> {
     const db = await getDatabase();
     await db.runAsync('DELETE FROM workout_templates WHERE id = ?', [id]);
+}
+
+// ============================================================================
+// Calendar Per-Date Overrides
+// ============================================================================
+
+export async function getAllCalendarOverrides(): Promise<CalendarOverride[]> {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<CalendarOverrideRow>(
+        `SELECT date_key, override_type, template_id, updated_at
+     FROM calendar_overrides
+     ORDER BY date_key DESC`,
+    );
+    return rows.map(mapCalendarOverride);
+}
+
+export interface SetCalendarOverrideParams {
+    dateKey: string;
+    overrideType: CalendarOverrideType;
+    templateId?: number | null;
+}
+
+export async function setCalendarOverride({
+                                              dateKey,
+                                              overrideType,
+                                              templateId = null,
+                                          }: SetCalendarOverrideParams): Promise<CalendarOverride> {
+    const db = await getDatabase();
+    const now = new Date().toISOString();
+    const resolvedTemplateId =
+        overrideType === 'template' ? templateId : null;
+
+    await db.runAsync(
+        `INSERT INTO calendar_overrides (date_key, override_type, template_id, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(date_key) DO UPDATE SET
+       override_type = excluded.override_type,
+       template_id = excluded.template_id,
+       updated_at = excluded.updated_at`,
+        [dateKey, overrideType, resolvedTemplateId, now],
+    );
+
+    return {
+        dateKey,
+        overrideType,
+        templateId: resolvedTemplateId,
+        updatedAt: now,
+    };
+}
+
+export async function clearCalendarOverride(dateKey: string): Promise<void> {
+    const db = await getDatabase();
+    await db.runAsync('DELETE FROM calendar_overrides WHERE date_key = ?', [
+        dateKey,
+    ]);
 }

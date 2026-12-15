@@ -2,10 +2,12 @@ import { create } from 'zustand';
 import { ALL_RANK_SLOTS, RANK_TIERS } from '../data/rankStandards';
 import { initDatabase } from '../db/database';
 import {
+    clearCalendarOverride as clearCalendarOverrideRepo,
     createCustomExercise as createCustomExerciseRepo,
     deleteBodyMetric as deleteBodyMetricRepo,
     deleteWorkoutSet,
     deleteWorkoutTemplate as deleteWorkoutTemplateRepo,
+    getAllCalendarOverrides,
     getAllExercises,
     getAllTemplatesWithExercises,
     getAllWorkoutSets,
@@ -16,6 +18,8 @@ import {
     logWorkoutSet,
     saveWorkoutTemplate as saveWorkoutTemplateRepo,
     SaveWorkoutTemplateParams,
+    setCalendarOverride as setCalendarOverrideRepo,
+    SetCalendarOverrideParams,
     setExerciseArchived as setExerciseArchivedRepo,
     updateUserPreferences,
     WorkoutSetWithExercise,
@@ -32,6 +36,7 @@ import {
 import {
     BodyMetric,
     BodyRegionRankSummary,
+    CalendarOverride,
     Exercise,
     ExerciseTag,
     Gender,
@@ -158,14 +163,13 @@ interface WorkoutStoreState {
     loading: boolean;
     error: string | null;
     profile: UserProfile | null;
-    /** Active (non-archived) exercises for Log & Template pickers */
     exercises: Exercise[];
-    /** Full catalog including archived exercises so historical logs stay intact */
     allExercises: Exercise[];
     allSets: WorkoutSet[];
     recentSets: WorkoutSetWithExercise[];
     bodyMetrics: BodyMetric[];
     templates: WorkoutTemplateWithExercises[];
+    calendarOverrides: CalendarOverride[];
     setsByExercise: Map<number, WorkoutSet[]>;
     exerciseRanks: Record<string, RankResult>;
     bestDurationByExercise: Record<string, number>;
@@ -179,7 +183,6 @@ interface WorkoutStoreState {
         recordedAt?: string,
         notes?: string | null,
     ) => Promise<UserProfile>;
-    /** Convenience alias keeping existing UI callers wired through body_metrics */
     updateBodyweight: (bodyweightKg: number) => Promise<UserProfile>;
     deleteBodyMetric: (id: number) => Promise<UserProfile>;
     updateGender: (gender: Gender) => Promise<UserProfile>;
@@ -192,6 +195,8 @@ interface WorkoutStoreState {
         params: SaveWorkoutTemplateParams,
     ) => Promise<WorkoutTemplateWithExercises>;
     deleteTemplate: (id: number) => Promise<void>;
+    setCalendarOverride: (params: SetCalendarOverrideParams) => Promise<void>;
+    clearCalendarOverride: (dateKey: string) => Promise<void>;
 }
 
 export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
@@ -205,6 +210,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
     recentSets: [],
     bodyMetrics: [],
     templates: [],
+    calendarOverrides: [],
     setsByExercise: new Map<number, WorkoutSet[]>(),
     exerciseRanks: {},
     bestDurationByExercise: {},
@@ -225,6 +231,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
                 recentSets,
                 bodyMetrics,
                 templates,
+                calendarOverrides,
             ] = await Promise.all([
                 getUserProfile(),
                 getAllExercises(true),
@@ -232,6 +239,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
                 getRecentSets(20),
                 getBodyMetrics(90),
                 getAllTemplatesWithExercises(),
+                getAllCalendarOverrides(),
             ]);
 
             const derived = buildDerivedState(profile, allExercises, allSets);
@@ -246,6 +254,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
                 recentSets,
                 bodyMetrics,
                 templates,
+                calendarOverrides,
                 ...derived,
             });
         } catch (err) {
@@ -414,7 +423,22 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
 
     deleteTemplate: async (id: number) => {
         await deleteWorkoutTemplateRepo(id);
-        const templates = await getAllTemplatesWithExercises();
-        set({ templates });
+        const [templates, calendarOverrides] = await Promise.all([
+            getAllTemplatesWithExercises(),
+            getAllCalendarOverrides(),
+        ]);
+        set({ templates, calendarOverrides });
+    },
+
+    setCalendarOverride: async (params) => {
+        await setCalendarOverrideRepo(params);
+        const calendarOverrides = await getAllCalendarOverrides();
+        set({ calendarOverrides });
+    },
+
+    clearCalendarOverride: async (dateKey: string) => {
+        await clearCalendarOverrideRepo(dateKey);
+        const calendarOverrides = await getAllCalendarOverrides();
+        set({ calendarOverrides });
     },
 }));

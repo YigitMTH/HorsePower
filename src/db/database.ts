@@ -5,7 +5,7 @@ import { calculateSet1RM } from '../engine/rankEngine';
 import { LoadType } from '../types';
 
 const DB_NAME = 'horsepower.db';
-export const CURRENT_DB_VERSION = 4;
+export const CURRENT_DB_VERSION = 5;
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let initPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -227,6 +227,19 @@ async function migrateToV4(db: SQLite.SQLiteDatabase): Promise<void> {
     `);
 }
 
+/** v5: Per-date calendar overrides (swap template, mark rest, or cancel a single day) */
+async function migrateToV5(db: SQLite.SQLiteDatabase): Promise<void> {
+    await db.execAsync(`
+    CREATE TABLE IF NOT EXISTS calendar_overrides (
+      date_key TEXT PRIMARY KEY,
+      override_type TEXT NOT NULL,
+      template_id INTEGER,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (template_id) REFERENCES workout_templates(id) ON DELETE CASCADE
+    );
+  `);
+}
+
 async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
     await db.execAsync(`
     PRAGMA journal_mode = WAL;
@@ -265,6 +278,13 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
             await db.execAsync('PRAGMA user_version = 4;');
         });
     }
+
+    if (currentVersion < 5) {
+        await db.withTransactionAsync(async () => {
+            await migrateToV5(db);
+            await db.execAsync('PRAGMA user_version = 5;');
+        });
+    }
 }
 
 export async function seedDefaults(db: SQLite.SQLiteDatabase): Promise<void> {
@@ -278,7 +298,6 @@ export async function seedDefaults(db: SQLite.SQLiteDatabase): Promise<void> {
             [now],
         );
 
-        // Seed initial body_metrics anchor from existing profile if empty
         const metricsCount = await db.getFirstAsync<{ count: number }>(
             'SELECT COUNT(*) AS count FROM body_metrics',
         );
@@ -305,27 +324,27 @@ export async function seedDefaults(db: SQLite.SQLiteDatabase): Promise<void> {
 
             await db.runAsync(
                 `INSERT INTO exercises (
-                    slug,
-                    name,
-                    muscle_group,
-                    load_type,
-                    tracking_mode,
-                    rank_slot,
-                    tags,
-                    target_muscles,
-                    is_custom,
-                    is_archived
-                )
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
-                     ON CONFLICT(slug) DO UPDATE SET
-                    name = excluded.name,
-                                              muscle_group = excluded.muscle_group,
-                                              load_type = excluded.load_type,
-                                              tracking_mode = excluded.tracking_mode,
-                                              rank_slot = excluded.rank_slot,
-                                              tags = excluded.tags,
-                                              target_muscles = excluded.target_muscles
-                                          WHERE exercises.is_custom = 0`,
+           slug,
+           name,
+           muscle_group,
+           load_type,
+           tracking_mode,
+           rank_slot,
+           tags,
+           target_muscles,
+           is_custom,
+           is_archived
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
+         ON CONFLICT(slug) DO UPDATE SET
+           name = excluded.name,
+           muscle_group = excluded.muscle_group,
+           load_type = excluded.load_type,
+           tracking_mode = excluded.tracking_mode,
+           rank_slot = excluded.rank_slot,
+           tags = excluded.tags,
+           target_muscles = excluded.target_muscles
+         WHERE exercises.is_custom = 0`,
                 [
                     exercise.slug,
                     exercise.name,
