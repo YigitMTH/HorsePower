@@ -89,7 +89,7 @@ export function FloatingDockBar({
                                     descriptors,
                                     navigation,
                                 }: BottomTabBarProps) {
-    const { dockBottomOffset } = useDockInset();
+    const { bottomInset, dockBottomOffset } = useDockInset();
     const [keyboardVisible, setKeyboardVisible] = useState(false);
 
     useEffect(() => {
@@ -111,98 +111,120 @@ export function FloatingDockBar({
     }
 
     return (
-        <View
-            pointerEvents="box-none"
-            style={[styles.overlay, { bottom: dockBottomOffset }]}
-        >
-            <RestTimerStrip />
+        <View pointerEvents="box-none" style={styles.root}>
+            {/* Opaque bottom shield prevents scrolled text from peeking under Android nav bar */}
+            <View
+                pointerEvents="none"
+                style={[
+                    styles.bottomShield,
+                    { height: Math.max(bottomInset, 12) + 8 },
+                ]}
+            />
 
-            <View style={styles.dockPill}>
-                {state.routes.map((route, index) => {
-                    const { options } = descriptors[route.key];
-                    const isFocused = state.index === index;
-                    const label =
-                        typeof options.tabBarLabel === 'string'
-                            ? options.tabBarLabel
-                            : options.title ?? route.name;
+            <View
+                pointerEvents="box-none"
+                style={[styles.overlay, { paddingBottom: dockBottomOffset }]}
+            >
+                <RestTimerStrip />
 
-                    const icons = TAB_ICONS[route.name] ?? {
-                        active: 'ellipse',
-                        inactive: 'ellipse-outline',
-                    };
+                <View style={styles.dockPill}>
+                    {state.routes.map((route, index) => {
+                        const { options } = descriptors[route.key];
+                        const isFocused = state.index === index;
+                        const label =
+                            typeof options.tabBarLabel === 'string'
+                                ? options.tabBarLabel
+                                : options.title ?? route.name;
 
-                    const onPress = () => {
-                        const event = navigation.emit({
-                            type: 'tabPress',
-                            target: route.key,
-                            canPreventDefault: true,
-                        });
+                        const icons = TAB_ICONS[route.name] ?? {
+                            active: 'ellipse',
+                            inactive: 'ellipse-outline',
+                        };
 
-                        if (!isFocused && !event.defaultPrevented) {
-                            navigation.navigate(route.name, route.params);
-                        }
-                    };
+                        const onPress = () => {
+                            const event = navigation.emit({
+                                type: 'tabPress',
+                                target: route.key,
+                                canPreventDefault: true,
+                            });
 
-                    const onLongPress = () => {
-                        navigation.emit({
-                            type: 'tabLongPress',
-                            target: route.key,
-                        });
-                    };
+                            if (!isFocused && !event.defaultPrevented) {
+                                navigation.navigate(route.name, route.params);
+                            }
+                        };
 
-                    return (
-                        <Pressable
-                            key={route.key}
-                            accessibilityRole="button"
-                            accessibilityState={isFocused ? { selected: true } : {}}
-                            accessibilityLabel={options.tabBarAccessibilityLabel}
-                            onPress={onPress}
-                            onLongPress={onLongPress}
-                            style={[
-                                styles.tabItem,
-                                isFocused && styles.tabItemActive,
-                            ]}
-                        >
-                            <Ionicons
-                                name={isFocused ? icons.active : icons.inactive}
-                                size={20}
-                                color={isFocused ? '#67C5AF' : '#94A3B8'}
-                            />
-                            <Text
+                        const onLongPress = () => {
+                            navigation.emit({
+                                type: 'tabLongPress',
+                                target: route.key,
+                            });
+                        };
+
+                        return (
+                            <Pressable
+                                key={route.key}
+                                accessibilityRole="button"
+                                accessibilityState={isFocused ? { selected: true } : {}}
+                                accessibilityLabel={options.tabBarAccessibilityLabel}
+                                onPress={onPress}
+                                onLongPress={onLongPress}
                                 style={[
-                                    styles.tabLabel,
-                                    isFocused && styles.tabLabelActive,
+                                    styles.tabItem,
+                                    isFocused && styles.tabItemActive,
                                 ]}
                             >
-                                {label}
-                            </Text>
-                        </Pressable>
-                    );
-                })}
+                                <Ionicons
+                                    name={isFocused ? icons.active : icons.inactive}
+                                    size={20}
+                                    color={isFocused ? '#67C5AF' : '#94A3B8'}
+                                />
+                                <Text
+                                    style={[
+                                        styles.tabLabel,
+                                        isFocused && styles.tabLabelActive,
+                                    ]}
+                                >
+                                    {label}
+                                </Text>
+                            </Pressable>
+                        );
+                    })}
+                </View>
             </View>
         </View>
     );
 }
 
 const styles = StyleSheet.create({
-    overlay: {
+    root: {
         position: 'absolute',
-        left: 16,
-        right: 16,
+        left: 0,
+        right: 0,
+        bottom: 0,
+    },
+    bottomShield: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        backgroundColor: '#0F172AF2',
+    },
+    overlay: {
+        paddingHorizontal: 16,
         gap: TIMER_BAR_GAP,
     },
     timerStrip: {
         height: TIMER_BAR_HEIGHT,
-        backgroundColor: '#1E293BF2',
+        backgroundColor: '#162033',
         borderRadius: 14,
         borderWidth: 1,
-        borderColor: '#67C5AF55',
+        borderColor: '#67C5AF66',
         overflow: 'hidden',
         justifyContent: 'center',
-        elevation: 8,
+        elevation: 10,
         shadowColor: '#000',
-        shadowOpacity: 0.3,
-        shadowRadius: 8,
+        shadowOpacity: 0.4,
+        shadowRadius: 10,
         shadowOffset: { width: 0, height: 4 },
     },
     timerProgressTrack: {
@@ -265,7 +287,7 @@ const styles = StyleSheet.create({
     },
     dockPill: {
         height: DOCK_HEIGHT,
-        backgroundColor: '#1E293BF5',
+        backgroundColor: '#162033',
         borderRadius: 22,
         borderWidth: 1,
         borderColor: '#334155',
@@ -273,10 +295,10 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         paddingHorizontal: 6,
         gap: 4,
-        elevation: 12,
+        elevation: 14,
         shadowColor: '#000',
-        shadowOpacity: 0.38,
-        shadowRadius: 12,
+        shadowOpacity: 0.48,
+        shadowRadius: 14,
         shadowOffset: { width: 0, height: 6 },
     },
     tabItem: {

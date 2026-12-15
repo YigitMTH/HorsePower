@@ -187,6 +187,7 @@ export function ProfileScreen() {
                                     { color: overallRank.effectiveRank.color },
                                 ]}
                             >
+                                {overallRank.isCapped ? '🔒 ' : ''}
                                 {overallRank.effectiveRank.name}
                             </Text>
                             <Text style={styles.statLabel}>Overall</Text>

@@ -2,26 +2,45 @@ import { create } from 'zustand';
 import { ALL_RANK_SLOTS, RANK_TIERS } from '../data/rankStandards';
 import { initDatabase } from '../db/database';
 import {
+    createCustomExercise as createCustomExerciseRepo,
+    deleteBodyMetric as deleteBodyMetricRepo,
     deleteWorkoutSet,
+    deleteWorkoutTemplate as deleteWorkoutTemplateRepo,
     getAllExercises,
+    getAllTemplatesWithExercises,
     getAllWorkoutSets,
+    getBodyMetrics,
     getRecentSets,
     getUserProfile,
+    logBodyweight as logBodyweightRepo,
     logWorkoutSet,
-    updateUserProfile,
+    saveWorkoutTemplate as saveWorkoutTemplateRepo,
+    SaveWorkoutTemplateParams,
+    setExerciseArchived as setExerciseArchivedRepo,
+    updateUserPreferences,
     WorkoutSetWithExercise,
 } from '../db/repositories';
 import {
     calculateBestRankForExercise,
+    calculateBodyRegionRanks,
     calculateOverallRank,
 } from '../engine/rankEngine';
 import {
+    BodyMetric,
+    BodyRegionRankSummary,
     Exercise,
+    ExerciseTag,
     Gender,
+    LoadType,
+    MuscleGroup,
     OverallRankResult,
     RankResult,
+    TargetMuscle,
+    TrackingMode,
     UserProfile,
+    WeightUnit,
     WorkoutSet,
+    WorkoutTemplateWithExercises,
 } from '../types';
 
 const EMPTY_OVERALL_RANK: OverallRankResult = {
@@ -40,13 +59,18 @@ const EMPTY_OVERALL_RANK: OverallRankResult = {
 
 function buildDerivedState(
     profile: UserProfile,
-    exercises: Exercise[],
+    allExercises: Exercise[],
     allSets: WorkoutSet[],
 ): {
+    exercises: Exercise[];
     setsByExercise: Map<number, WorkoutSet[]>;
     exerciseRanks: Record<string, RankResult>;
+    bestDurationByExercise: Record<string, number>;
     overallRank: OverallRankResult;
+    bodyRegionRanks: BodyRegionRankSummary[];
 } {
+    const exercises = allExercises.filter((ex) => !ex.isArchived);
+
     const setsByExercise = new Map<number, WorkoutSet[]>();
     for (const set of allSets) {
         const bucket = setsByExercise.get(set.exerciseId);
@@ -58,8 +82,21 @@ function buildDerivedState(
     }
 
     const exerciseRanks: Record<string, RankResult> = {};
-    for (const ex of exercises) {
+    const bestDurationByExercise: Record<string, number> = {};
+
+    for (const ex of allExercises) {
         const exSets = setsByExercise.get(ex.id) ?? [];
+
+        if (ex.trackingMode === 'duration') {
+            let bestSeconds = 0;
+            for (const s of exSets) {
+                if (s.durationSeconds && s.durationSeconds > bestSeconds) {
+                    bestSeconds = s.durationSeconds;
+                }
+            }
+            bestDurationByExercise[ex.slug] = bestSeconds;
+        }
+
         exerciseRanks[ex.slug] = calculateBestRankForExercise(
             ex,
             exSets,
@@ -69,20 +106,39 @@ function buildDerivedState(
     }
 
     const overallRank = calculateOverallRank({
-        exercises,
+        exercises: allExercises,
         sets: allSets,
         gender: profile.gender,
         fallbackBodyweightKg: profile.bodyweightKg,
     });
 
-    return { setsByExercise, exerciseRanks, overallRank };
+    const bodyRegionRanks = calculateBodyRegionRanks(allExercises, exerciseRanks);
+
+    return {
+        exercises,
+        setsByExercise,
+        exerciseRanks,
+        bestDurationByExercise,
+        overallRank,
+        bodyRegionRanks,
+    };
 }
 
 interface LogSetInput {
     exerciseId: number;
-    weightKg: number;
-    reps: number;
+    weightKg?: number;
+    reps?: number;
+    durationSeconds?: number | null;
     notes?: string | null;
+}
+
+interface CreateCustomExerciseInput {
+    name: string;
+    muscleGroup: MuscleGroup;
+    loadType: LoadType;
+    trackingMode?: TrackingMode;
+    tags?: ExerciseTag[];
+    targetMuscles?: TargetMuscle[];
 }
 
 interface WorkoutStoreState {
@@ -90,18 +146,39 @@ interface WorkoutStoreState {
     loading: boolean;
     error: string | null;
     profile: UserProfile | null;
+    /** Active (non-archived) exercises for Log & Template pickers */
     exercises: Exercise[];
+    /** Full catalog including archived exercises so historical logs stay intact */
+    allExercises: Exercise[];
     allSets: WorkoutSet[];
     recentSets: WorkoutSetWithExercise[];
+    bodyMetrics: BodyMetric[];
+    templates: WorkoutTemplateWithExercises[];
     setsByExercise: Map<number, WorkoutSet[]>;
     exerciseRanks: Record<string, RankResult>;
+    bestDurationByExercise: Record<string, number>;
     overallRank: OverallRankResult;
+    bodyRegionRanks: BodyRegionRankSummary[];
 
     hydrate: () => Promise<void>;
+    logBodyweight: (
+        weightKg: number,
+        recordedAt?: string,
+        notes?: string | null,
+    ) => Promise<UserProfile>;
+    /** Convenience alias keeping existing UI callers wired through body_metrics */
     updateBodyweight: (bodyweightKg: number) => Promise<UserProfile>;
+    deleteBodyMetric: (id: number) => Promise<UserProfile>;
     updateGender: (gender: Gender) => Promise<UserProfile>;
+    updateUnit: (unit: WeightUnit) => Promise<UserProfile>;
+    createCustomExercise: (input: CreateCustomExerciseInput) => Promise<Exercise>;
+    setExerciseArchived: (id: number, archived: boolean) => Promise<void>;
     logSet: (input: LogSetInput) => Promise<WorkoutSet>;
     deleteSet: (id: number) => Promise<void>;
+    saveTemplate: (
+        params: SaveWorkoutTemplateParams,
+    ) => Promise<WorkoutTemplateWithExercises>;
+    deleteTemplate: (id: number) => Promise<void>;
 }
 
 export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
@@ -110,11 +187,16 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
     error: null,
     profile: null,
     exercises: [],
+    allExercises: [],
     allSets: [],
     recentSets: [],
+    bodyMetrics: [],
+    templates: [],
     setsByExercise: new Map<number, WorkoutSet[]>(),
     exerciseRanks: {},
+    bestDurationByExercise: {},
     overallRank: EMPTY_OVERALL_RANK,
+    bodyRegionRanks: [],
 
     hydrate: async () => {
         if (get().loading) return;
@@ -122,23 +204,34 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
 
         try {
             await initDatabase();
-            const [profile, exercises, allSets, recentSets] = await Promise.all([
+            const [
+                profile,
+                allExercises,
+                allSets,
+                recentSets,
+                bodyMetrics,
+                templates,
+            ] = await Promise.all([
                 getUserProfile(),
-                getAllExercises(),
+                getAllExercises(true),
                 getAllWorkoutSets(),
                 getRecentSets(20),
+                getBodyMetrics(90),
+                getAllTemplatesWithExercises(),
             ]);
 
-            const derived = buildDerivedState(profile, exercises, allSets);
+            const derived = buildDerivedState(profile, allExercises, allSets);
 
             set({
                 hydrated: true,
                 loading: false,
                 error: null,
                 profile,
-                exercises,
+                allExercises,
                 allSets,
                 recentSets,
+                bodyMetrics,
+                templates,
                 ...derived,
             });
         } catch (err) {
@@ -150,24 +243,34 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
         }
     },
 
-    updateBodyweight: async (bodyweightKg: number) => {
-        const current = get().profile;
-        if (!current) {
-            throw new Error('User profile is not loaded yet.');
-        }
-
-        const roundedKg = Math.round(bodyweightKg * 10) / 10;
-        const updated = await updateUserProfile({
-            bodyweightKg: roundedKg,
-            gender: current.gender,
-            unit: current.unit,
+    logBodyweight: async (weightKg, recordedAt, notes = null) => {
+        const { profile } = await logBodyweightRepo({
+            weightKg,
+            recordedAt,
+            notes,
         });
+        const bodyMetrics = await getBodyMetrics(90);
 
-        const { exercises, allSets } = get();
-        const derived = buildDerivedState(updated, exercises, allSets);
+        const { allExercises, allSets } = get();
+        const derived = buildDerivedState(profile, allExercises, allSets);
 
-        set({ profile: updated, ...derived });
-        return updated;
+        set({ profile, bodyMetrics, ...derived });
+        return profile;
+    },
+
+    updateBodyweight: async (bodyweightKg: number) => {
+        return get().logBodyweight(bodyweightKg);
+    },
+
+    deleteBodyMetric: async (id: number) => {
+        const profile = await deleteBodyMetricRepo(id);
+        const bodyMetrics = await getBodyMetrics(90);
+
+        const { allExercises, allSets } = get();
+        const derived = buildDerivedState(profile, allExercises, allSets);
+
+        set({ profile, bodyMetrics, ...derived });
+        return profile;
     },
 
     updateGender: async (gender: Gender) => {
@@ -179,20 +282,70 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
             return current;
         }
 
-        const updated = await updateUserProfile({
-            bodyweightKg: current.bodyweightKg,
-            gender,
-            unit: current.unit,
-        });
-
-        const { exercises, allSets } = get();
-        const derived = buildDerivedState(updated, exercises, allSets);
+        const updated = await updateUserPreferences({ gender });
+        const { allExercises, allSets } = get();
+        const derived = buildDerivedState(updated, allExercises, allSets);
 
         set({ profile: updated, ...derived });
         return updated;
     },
 
-    logSet: async ({ exerciseId, weightKg, reps, notes = null }) => {
+    updateUnit: async (unit: WeightUnit) => {
+        const current = get().profile;
+        if (!current) {
+            throw new Error('User profile is not loaded yet.');
+        }
+        if (current.unit === unit) {
+            return current;
+        }
+
+        const updated = await updateUserPreferences({ unit });
+        set({ profile: updated });
+        return updated;
+    },
+
+    createCustomExercise: async (input) => {
+        const created = await createCustomExerciseRepo(input);
+        const allExercises = await getAllExercises(true);
+
+        const { profile, allSets } = get();
+        if (!profile) {
+            set({
+                allExercises,
+                exercises: allExercises.filter((ex) => !ex.isArchived),
+            });
+            return created;
+        }
+
+        const derived = buildDerivedState(profile, allExercises, allSets);
+        set({ allExercises, ...derived });
+        return created;
+    },
+
+    setExerciseArchived: async (id: number, archived: boolean) => {
+        await setExerciseArchivedRepo(id, archived);
+        const allExercises = await getAllExercises(true);
+
+        const { profile, allSets } = get();
+        if (!profile) {
+            set({
+                allExercises,
+                exercises: allExercises.filter((ex) => !ex.isArchived),
+            });
+            return;
+        }
+
+        const derived = buildDerivedState(profile, allExercises, allSets);
+        set({ allExercises, ...derived });
+    },
+
+    logSet: async ({
+                       exerciseId,
+                       weightKg = 0,
+                       reps = 0,
+                       durationSeconds = null,
+                       notes = null,
+                   }) => {
         const currentProfile = get().profile;
         if (!currentProfile) {
             throw new Error('User profile is not loaded yet.');
@@ -202,6 +355,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
             exerciseId,
             weightKg,
             reps,
+            durationSeconds,
             bodyweightKg: currentProfile.bodyweightKg,
             notes,
         });
@@ -211,9 +365,9 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
             getRecentSets(20),
         ]);
 
-        const { profile, exercises } = get();
+        const { profile, allExercises } = get();
         const activeProfile = profile ?? currentProfile;
-        const derived = buildDerivedState(activeProfile, exercises, allSets);
+        const derived = buildDerivedState(activeProfile, allExercises, allSets);
 
         set({ allSets, recentSets, ...derived });
         return created;
@@ -227,13 +381,26 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
             getRecentSets(20),
         ]);
 
-        const { profile, exercises } = get();
+        const { profile, allExercises } = get();
         if (!profile) {
             set({ allSets, recentSets });
             return;
         }
 
-        const derived = buildDerivedState(profile, exercises, allSets);
+        const derived = buildDerivedState(profile, allExercises, allSets);
         set({ allSets, recentSets, ...derived });
+    },
+
+    saveTemplate: async (params) => {
+        const saved = await saveWorkoutTemplateRepo(params);
+        const templates = await getAllTemplatesWithExercises();
+        set({ templates });
+        return saved;
+    },
+
+    deleteTemplate: async (id: number) => {
+        await deleteWorkoutTemplateRepo(id);
+        const templates = await getAllTemplatesWithExercises();
+        set({ templates });
     },
 }));
