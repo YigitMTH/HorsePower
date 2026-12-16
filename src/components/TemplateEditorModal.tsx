@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     Alert,
-    FlatList,
     Modal,
     Pressable,
     ScrollView,
@@ -13,16 +12,10 @@ import {
     View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-    ALL_MUSCLE_GROUPS,
-    MUSCLE_GROUP_LABELS,
-} from '../data/rankStandards';
 import { SaveWorkoutTemplateParams } from '../db/repositories';
-import {
-    Exercise,
-    MuscleGroup,
-    WorkoutTemplateWithExercises,
-} from '../types';
+import { useWorkoutStore } from '../store/useWorkoutStore';
+import { Exercise, WorkoutTemplateWithExercises } from '../types';
+import { TemplateExercisePicker } from './TemplateExercisePicker';
 
 const DAY_OPTIONS: { value: number | null; label: string }[] = [
     { value: null, label: 'Flex' },
@@ -61,19 +54,14 @@ export function TemplateEditorModal({
                                         onClose,
                                     }: TemplateEditorModalProps) {
     const insets = useSafeAreaInsets();
+    const existingTemplates = useWorkoutStore((s) => s.templates);
 
     const [name, setName] = useState('');
     const [dayOfWeek, setDayOfWeek] = useState<number | null>(null);
     const [isRestDay, setIsRestDay] = useState(false);
     const [draftItems, setDraftItems] = useState<DraftTemplateExercise[]>([]);
     const [saving, setSaving] = useState(false);
-
-    // Inline exercise picker state (avoids stacked Android Modal quirks)
     const [pickingExercises, setPickingExercises] = useState(false);
-    const [searchQuery, setSearchQuery] = useState('');
-    const [selectedMuscle, setSelectedMuscle] = useState<MuscleGroup | 'all'>(
-        'all',
-    );
 
     const exerciseById = useMemo(() => {
         const map = new Map<number, Exercise>();
@@ -83,12 +71,29 @@ export function TemplateEditorModal({
         return map;
     }, [allExercises]);
 
+    const addedCounts = useMemo(() => {
+        const counts: Record<number, number> = {};
+        for (const item of draftItems) {
+            counts[item.exerciseId] = (counts[item.exerciseId] ?? 0) + 1;
+        }
+        return counts;
+    }, [draftItems]);
+
+    const conflictingTemplates = useMemo(() => {
+        if (dayOfWeek === null) return [];
+        return existingTemplates.filter(
+            (tpl) =>
+                tpl.dayOfWeek === dayOfWeek && tpl.id !== initialTemplate?.id,
+        );
+    }, [existingTemplates, dayOfWeek, initialTemplate?.id]);
+
+    const selectedDayLabel =
+        DAY_OPTIONS.find((d) => d.value === dayOfWeek)?.label ?? 'Flex';
+
     useEffect(() => {
         if (!visible) return;
 
         setPickingExercises(false);
-        setSearchQuery('');
-        setSelectedMuscle('all');
 
         if (initialTemplate) {
             setName(initialTemplate.name);
@@ -111,23 +116,6 @@ export function TemplateEditorModal({
             setDraftItems([]);
         }
     }, [visible, initialTemplate]);
-
-    const filteredPickerExercises = useMemo(() => {
-        const q = searchQuery.trim().toLowerCase();
-        return activeExercises.filter((ex) => {
-            if (selectedMuscle !== 'all' && ex.muscleGroup !== selectedMuscle) {
-                return false;
-            }
-            if (q.length > 0) {
-                const matchName = ex.name.toLowerCase().includes(q);
-                const matchMuscle = MUSCLE_GROUP_LABELS[ex.muscleGroup]
-                    .toLowerCase()
-                    .includes(q);
-                if (!matchName && !matchMuscle) return false;
-            }
-            return true;
-        });
-    }, [activeExercises, searchQuery, selectedMuscle]);
 
     const handleAddExercise = (exercise: Exercise) => {
         const isDuration = exercise.trackingMode === 'duration';
@@ -170,12 +158,52 @@ export function TemplateEditorModal({
         );
     };
 
-    const handleSave = async () => {
+    const commitSave = async (
+        trimmedName: string,
+        parsedExercises: SaveWorkoutTemplateParams['exercises'],
+        conflictsToMove: WorkoutTemplateWithExercises[],
+    ) => {
+        setSaving(true);
+        try {
+            for (const conflict of conflictsToMove) {
+                await onSave({
+                    id: conflict.id,
+                    name: conflict.name,
+                    dayOfWeek: null,
+                    isRestDay: conflict.isRestDay,
+                    exercises: conflict.exercises.map((e) => ({
+                        exerciseId: e.exerciseId,
+                        targetSets: e.targetSets,
+                        targetReps: e.targetReps,
+                        restSeconds: e.restSeconds,
+                    })),
+                });
+            }
+
+            await onSave({
+                id: initialTemplate?.id,
+                name: trimmedName,
+                dayOfWeek,
+                isRestDay,
+                exercises: isRestDay ? [] : parsedExercises,
+            });
+            onClose();
+        } catch (err) {
+            Alert.alert('Save Failed', String(err));
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleSave = () => {
         if (saving) return;
 
         const trimmedName = name.trim();
         if (!trimmedName) {
-            Alert.alert('Missing Name', 'Give this template a name (e.g. Push Day).');
+            Alert.alert(
+                'Missing Name',
+                'Give this template a name (e.g. Push Day).',
+            );
             return;
         }
 
@@ -210,21 +238,31 @@ export function TemplateEditorModal({
             };
         });
 
-        setSaving(true);
-        try {
-            await onSave({
-                id: initialTemplate?.id,
-                name: trimmedName,
-                dayOfWeek,
-                isRestDay,
-                exercises: isRestDay ? [] : parsedExercises,
-            });
-            onClose();
-        } catch (err) {
-            Alert.alert('Save Failed', String(err));
-        } finally {
-            setSaving(false);
+        if (conflictingTemplates.length > 0) {
+            const names = conflictingTemplates
+                .map((t) => `"${t.name}"`)
+                .join(', ');
+            Alert.alert(
+                `${selectedDayLabel} Already Assigned`,
+                `${names} is currently assigned to ${selectedDayLabel}. Move it to Flex and assign "${trimmedName}" to ${selectedDayLabel}?`,
+                [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                        text: 'Move to Flex & Save',
+                        onPress: () => {
+                            commitSave(
+                                trimmedName,
+                                parsedExercises,
+                                conflictingTemplates,
+                            ).catch(() => {});
+                        },
+                    },
+                ],
+            );
+            return;
         }
+
+        commitSave(trimmedName, parsedExercises, []).catch(() => {});
     };
 
     return (
@@ -250,161 +288,15 @@ export function TemplateEditorModal({
                 ]}
             >
                 {pickingExercises ? (
-                    <>
-                        {/* Inline Exercise Picker View */}
-                        <View style={styles.header}>
-                            <View>
-                                <Text style={styles.title}>Add Exercises</Text>
-                                <Text style={styles.subtitle}>
-                                    Tap to append ({draftItems.length} in template)
-                                </Text>
-                            </View>
-
-                            <Pressable
-                                style={styles.doneButton}
-                                onPress={() => setPickingExercises(false)}
-                            >
-                                <Text style={styles.doneButtonText}>Done</Text>
-                            </Pressable>
-                        </View>
-
-                        <View style={styles.searchRow}>
-                            <Ionicons name="search" size={18} color="#64748B" />
-                            <TextInput
-                                style={styles.searchInput}
-                                value={searchQuery}
-                                onChangeText={setSearchQuery}
-                                placeholder="Search exercises..."
-                                placeholderTextColor="#64748B"
-                                autoCorrect={false}
-                            />
-                            {searchQuery.length > 0 && (
-                                <Pressable
-                                    onPress={() => setSearchQuery('')}
-                                    hitSlop={6}
-                                >
-                                    <Ionicons
-                                        name="close-circle"
-                                        size={18}
-                                        color="#64748B"
-                                    />
-                                </Pressable>
-                            )}
-                        </View>
-
-                        <View>
-                            <ScrollView
-                                horizontal
-                                showsHorizontalScrollIndicator={false}
-                                contentContainerStyle={styles.chipStrip}
-                            >
-                                <Pressable
-                                    style={[
-                                        styles.filterChip,
-                                        selectedMuscle === 'all' &&
-                                        styles.filterChipActive,
-                                    ]}
-                                    onPress={() => setSelectedMuscle('all')}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.filterChipText,
-                                            selectedMuscle === 'all' &&
-                                            styles.filterChipTextActive,
-                                        ]}
-                                    >
-                                        All
-                                    </Text>
-                                </Pressable>
-
-                                {ALL_MUSCLE_GROUPS.map((group) => {
-                                    const active = selectedMuscle === group;
-                                    return (
-                                        <Pressable
-                                            key={group}
-                                            style={[
-                                                styles.filterChip,
-                                                active &&
-                                                styles.filterChipActive,
-                                            ]}
-                                            onPress={() =>
-                                                setSelectedMuscle(group)
-                                            }
-                                        >
-                                            <Text
-                                                style={[
-                                                    styles.filterChipText,
-                                                    active &&
-                                                    styles.filterChipTextActive,
-                                                ]}
-                                            >
-                                                {MUSCLE_GROUP_LABELS[group]}
-                                            </Text>
-                                        </Pressable>
-                                    );
-                                })}
-                            </ScrollView>
-                        </View>
-
-                        <FlatList
-                            data={filteredPickerExercises}
-                            keyExtractor={(item) => String(item.id)}
-                            keyboardShouldPersistTaps="handled"
-                            contentContainerStyle={styles.pickerList}
-                            renderItem={({ item }) => {
-                                const addedCount = draftItems.filter(
-                                    (d) => d.exerciseId === item.id,
-                                ).length;
-
-                                return (
-                                    <Pressable
-                                        style={[
-                                            styles.pickerRow,
-                                            addedCount > 0 &&
-                                            styles.pickerRowAdded,
-                                        ]}
-                                        onPress={() => handleAddExercise(item)}
-                                    >
-                                        <View style={{ flex: 1 }}>
-                                            <Text style={styles.pickerName}>
-                                                {item.name}
-                                            </Text>
-                                            <Text style={styles.pickerMeta}>
-                                                {
-                                                    MUSCLE_GROUP_LABELS[
-                                                        item.muscleGroup
-                                                        ]
-                                                }{' '}
-                                                ·{' '}
-                                                {item.trackingMode ===
-                                                'duration'
-                                                    ? 'Duration'
-                                                    : 'Strength'}
-                                            </Text>
-                                        </View>
-
-                                        <View style={styles.addBadge}>
-                                            <Ionicons
-                                                name="add"
-                                                size={16}
-                                                color="#67C5AF"
-                                            />
-                                            {addedCount > 0 && (
-                                                <Text
-                                                    style={styles.addBadgeCount}
-                                                >
-                                                    {addedCount}
-                                                </Text>
-                                            )}
-                                        </View>
-                                    </Pressable>
-                                );
-                            }}
-                        />
-                    </>
+                    <TemplateExercisePicker
+                        activeExercises={activeExercises}
+                        addedCounts={addedCounts}
+                        totalDraftCount={draftItems.length}
+                        onAddExercise={handleAddExercise}
+                        onDone={() => setPickingExercises(false)}
+                    />
                 ) : (
                     <>
-                        {/* Main Template Editor Form */}
                         <View style={styles.header}>
                             <Text style={styles.title}>
                                 {initialTemplate
@@ -429,7 +321,6 @@ export function TemplateEditorModal({
                             contentContainerStyle={styles.formScroll}
                             keyboardShouldPersistTaps="handled"
                         >
-                            {/* Name */}
                             <View style={styles.fieldGroup}>
                                 <Text style={styles.fieldLabel}>
                                     Template Name
@@ -447,7 +338,6 @@ export function TemplateEditorModal({
                                 />
                             </View>
 
-                            {/* Day of Week */}
                             <View style={styles.fieldGroup}>
                                 <Text style={styles.fieldLabel}>
                                     Scheduled Day
@@ -480,9 +370,21 @@ export function TemplateEditorModal({
                                         );
                                     })}
                                 </View>
+
+                                {conflictingTemplates.length > 0 && (
+                                    <View style={styles.conflictBanner}>
+                                        <Text style={styles.conflictText}>
+                                            {selectedDayLabel} is currently set
+                                            to{' '}
+                                            {conflictingTemplates
+                                                .map((t) => `"${t.name}"`)
+                                                .join(', ')}
+                                            . Saving will move it to Flex.
+                                        </Text>
+                                    </View>
+                                )}
                             </View>
 
-                            {/* Rest Day Toggle */}
                             <View style={styles.restToggleCard}>
                                 <View style={{ flex: 1 }}>
                                     <Text style={styles.restToggleTitle}>
@@ -506,7 +408,6 @@ export function TemplateEditorModal({
                                 />
                             </View>
 
-                            {/* Exercises Section */}
                             {!isRestDay && (
                                 <View style={styles.fieldGroup}>
                                     <View style={styles.sectionHeaderRow}>
@@ -806,11 +707,6 @@ const styles = StyleSheet.create({
         fontWeight: '800',
         letterSpacing: -0.4,
     },
-    subtitle: {
-        color: '#94A3B8',
-        fontSize: 12,
-        marginTop: 2,
-    },
     closeButton: {
         width: 36,
         height: 36,
@@ -820,17 +716,6 @@ const styles = StyleSheet.create({
         borderColor: '#334155',
         alignItems: 'center',
         justifyContent: 'center',
-    },
-    doneButton: {
-        backgroundColor: '#67C5AF',
-        borderRadius: 10,
-        paddingHorizontal: 16,
-        paddingVertical: 8,
-    },
-    doneButtonText: {
-        color: '#0F172A',
-        fontSize: 13,
-        fontWeight: '800',
     },
     formScroll: {
         gap: 14,
@@ -880,6 +765,20 @@ const styles = StyleSheet.create({
     },
     dayChipTextActive: {
         color: '#67C5AF',
+    },
+    conflictBanner: {
+        backgroundColor: '#F59E0B1A',
+        borderWidth: 1,
+        borderColor: '#F59E0B66',
+        borderRadius: 10,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+    },
+    conflictText: {
+        color: '#FDE68A',
+        fontSize: 12,
+        fontWeight: '600',
+        lineHeight: 17,
     },
     restToggleCard: {
         flexDirection: 'row',
@@ -1010,89 +909,6 @@ const styles = StyleSheet.create({
     saveButtonText: {
         color: '#0F172A',
         fontSize: 15,
-        fontWeight: '800',
-    },
-    searchRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#1E293B',
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: '#334155',
-        paddingHorizontal: 12,
-        gap: 8,
-    },
-    searchInput: {
-        flex: 1,
-        color: '#F8FAFC',
-        fontSize: 15,
-        paddingVertical: 10,
-    },
-    chipStrip: {
-        gap: 6,
-        paddingVertical: 2,
-    },
-    filterChip: {
-        backgroundColor: '#1E293B',
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: '#334155',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-    },
-    filterChipActive: {
-        backgroundColor: '#67C5AF22',
-        borderColor: '#67C5AF',
-    },
-    filterChipText: {
-        color: '#CBD5E1',
-        fontSize: 12,
-        fontWeight: '700',
-    },
-    filterChipTextActive: {
-        color: '#67C5AF',
-    },
-    pickerList: {
-        gap: 8,
-        paddingBottom: 16,
-    },
-    pickerRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#1E293B',
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: '#334155',
-        padding: 12,
-        gap: 10,
-    },
-    pickerRowAdded: {
-        borderColor: '#67C5AF88',
-    },
-    pickerName: {
-        color: '#F8FAFC',
-        fontSize: 14,
-        fontWeight: '700',
-    },
-    pickerMeta: {
-        color: '#94A3B8',
-        fontSize: 12,
-        marginTop: 2,
-    },
-    addBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-        backgroundColor: '#67C5AF22',
-        borderWidth: 1,
-        borderColor: '#67C5AF66',
-        borderRadius: 8,
-        paddingHorizontal: 8,
-        paddingVertical: 5,
-    },
-    addBadgeCount: {
-        color: '#67C5AF',
-        fontSize: 12,
         fontWeight: '800',
     },
 });
