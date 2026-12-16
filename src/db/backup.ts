@@ -125,6 +125,24 @@ const VALID_LOAD_TYPES = new Set<string>([
 ]);
 const VALID_TRACKING_MODES = new Set<string>(['weight_reps', 'duration']);
 const VALID_TAGS = new Set<string>(ALL_EXERCISE_TAGS);
+const VALID_TARGET_MUSCLES = new Set<string>([
+    'chest',
+    'front_delts',
+    'side_delts',
+    'rear_delts',
+    'traps',
+    'lats',
+    'upper_back',
+    'lower_back',
+    'biceps',
+    'triceps',
+    'forearms',
+    'abs',
+    'quads',
+    'hamstrings',
+    'glutes',
+    'calves',
+]);
 const VALID_OVERRIDE_TYPES = new Set<string>(['template', 'rest', 'cancelled']);
 const DATE_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -138,6 +156,23 @@ function isFiniteNumber(value: unknown): value is number {
 
 function isNonEmptyString(value: unknown): value is string {
     return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isValidIsoDate(value: unknown): value is string {
+    return isNonEmptyString(value) && !Number.isNaN(Date.parse(value));
+}
+
+function isValidCalendarDateKey(value: unknown): value is string {
+    if (typeof value !== 'string' || !DATE_KEY_REGEX.test(value)) {
+        return false;
+    }
+    const [y, m, d] = value.split('-').map((n) => Number.parseInt(n, 10));
+    const date = new Date(y, m - 1, d, 12, 0, 0);
+    return (
+        date.getFullYear() === y &&
+        date.getMonth() === m - 1 &&
+        date.getDate() === d
+    );
 }
 
 export async function exportHorsePowerBackup(): Promise<HorsePowerBackupV1> {
@@ -264,7 +299,7 @@ export async function exportHorsePowerBackup(): Promise<HorsePowerBackupV1> {
 export function validateBackupJson(rawText: string): BackupValidationResult {
     const trimmed = rawText.trim();
     if (!trimmed) {
-        return { ok: false, error: 'Paste a HorsePower backup JSON first.' };
+        return { ok: false, error: 'Paste or select a HorsePower backup JSON first.' };
     }
 
     let parsed: unknown;
@@ -273,7 +308,7 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
     } catch {
         return {
             ok: false,
-            error: 'Invalid JSON syntax. Make sure the full backup text was copied.',
+            error: 'Invalid JSON syntax. Make sure the full backup file was loaded.',
         };
     }
 
@@ -315,19 +350,18 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
     }
 
     const profile: BackupProfilePayload = {
-        bodyweightKg: Math.round(rawProfile.bodyweightKg * 10) / 10,
+        bodyweightKg: Math.round(rawProfile.bodyweightKg * 100) / 100,
         gender: rawProfile.gender,
         unit: rawProfile.unit,
-        updatedAt: isNonEmptyString(rawProfile.updatedAt)
+        updatedAt: isValidIsoDate(rawProfile.updatedAt)
             ? rawProfile.updatedAt
             : new Date().toISOString(),
     };
 
-    // Known slugs start with built-in catalog
     const knownSlugs = new Set<string>(DEFAULT_EXERCISES.map((e) => e.slug));
     const defaultSlugSet = new Set<string>(knownSlugs);
 
-    // Custom exercises
+    // Custom exercises (trim slug BEFORE uniqueness/reserved checks)
     const rawCustom = Array.isArray(parsed.customExercises)
         ? parsed.customExercises
         : [];
@@ -345,10 +379,14 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
                 error: `Custom exercise #${i + 1} is missing slug or name.`,
             };
         }
-        if (defaultSlugSet.has(item.slug) || seenCustomSlugs.has(item.slug)) {
+
+        const slug = item.slug.trim();
+        const name = item.name.trim();
+
+        if (defaultSlugSet.has(slug) || seenCustomSlugs.has(slug)) {
             return {
                 ok: false,
-                error: `Duplicate or reserved custom exercise slug: "${item.slug}".`,
+                error: `Duplicate or reserved custom exercise slug: "${slug}".`,
             };
         }
         if (
@@ -357,7 +395,7 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
         ) {
             return {
                 ok: false,
-                error: `Invalid muscleGroup on custom exercise "${item.name}".`,
+                error: `Invalid muscleGroup on custom exercise "${name}".`,
             };
         }
         if (
@@ -366,7 +404,7 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
         ) {
             return {
                 ok: false,
-                error: `Invalid loadType on custom exercise "${item.name}".`,
+                error: `Invalid loadType on custom exercise "${name}".`,
             };
         }
         const trackingMode: TrackingMode =
@@ -381,17 +419,25 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
                     typeof t === 'string' && VALID_TAGS.has(t),
             )
             : [];
-        const targetMuscles = Array.isArray(item.targetMuscles)
-            ? item.targetMuscles.filter(
-                (m): m is TargetMuscle => typeof m === 'string',
-            )
-            : [];
 
-        seenCustomSlugs.add(item.slug);
-        knownSlugs.add(item.slug);
+        const targetMuscles: TargetMuscle[] = [];
+        if (Array.isArray(item.targetMuscles)) {
+            for (const m of item.targetMuscles) {
+                if (typeof m !== 'string' || !VALID_TARGET_MUSCLES.has(m)) {
+                    return {
+                        ok: false,
+                        error: `Invalid targetMuscle "${String(m)}" on custom exercise "${name}".`,
+                    };
+                }
+                targetMuscles.push(m as TargetMuscle);
+            }
+        }
+
+        seenCustomSlugs.add(slug);
+        knownSlugs.add(slug);
         customExercises.push({
-            slug: item.slug.trim(),
-            name: item.name.trim(),
+            slug,
+            name,
             muscleGroup: item.muscleGroup as MuscleGroup,
             loadType: item.loadType as LoadType,
             trackingMode,
@@ -403,10 +449,9 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
 
     // Archived default slugs
     const archivedDefaultSlugs = Array.isArray(parsed.archivedDefaultSlugs)
-        ? parsed.archivedDefaultSlugs.filter(
-            (s): s is string =>
-                typeof s === 'string' && defaultSlugSet.has(s),
-        )
+        ? parsed.archivedDefaultSlugs
+            .map((s) => (typeof s === 'string' ? s.trim() : ''))
+            .filter((s) => defaultSlugSet.has(s))
         : [];
 
     // Body metrics
@@ -420,8 +465,7 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
             return { ok: false, error: `Invalid body metric at #${i + 1}.` };
         }
         if (
-            typeof m.dateKey !== 'string' ||
-            !DATE_KEY_REGEX.test(m.dateKey) ||
+            !isValidCalendarDateKey(m.dateKey) ||
             !isFiniteNumber(m.weightKg) ||
             m.weightKg < 20 ||
             m.weightKg > 350
@@ -433,8 +477,8 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
         }
         bodyMetrics.push({
             dateKey: m.dateKey,
-            weightKg: Math.round(m.weightKg * 10) / 10,
-            recordedAt: isNonEmptyString(m.recordedAt)
+            weightKg: Math.round(m.weightKg * 100) / 100,
+            recordedAt: isValidIsoDate(m.recordedAt)
                 ? m.recordedAt
                 : `${m.dateKey}T12:00:00.000Z`,
             notes: typeof m.notes === 'string' ? m.notes : null,
@@ -451,10 +495,9 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
         if (!isRecord(s)) {
             return { ok: false, error: `Invalid workout set at #${i + 1}.` };
         }
-        if (
-            typeof s.exerciseSlug !== 'string' ||
-            !knownSlugs.has(s.exerciseSlug)
-        ) {
+        const exerciseSlug =
+            typeof s.exerciseSlug === 'string' ? s.exerciseSlug.trim() : '';
+        if (!knownSlugs.has(exerciseSlug)) {
             return {
                 ok: false,
                 error: `Unknown exerciseSlug "${String(s.exerciseSlug)}" on set #${i + 1}.`,
@@ -462,10 +505,15 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
         }
         if (
             !isFiniteNumber(s.weightKg) ||
+            s.weightKg < -350 ||
+            s.weightKg > 1500 ||
             !isFiniteNumber(s.reps) ||
+            s.reps < 0 ||
+            s.reps > 500 ||
             !isFiniteNumber(s.bodyweightKg) ||
-            s.bodyweightKg <= 0 ||
-            !isNonEmptyString(s.performedAt)
+            s.bodyweightKg < 20 ||
+            s.bodyweightKg > 350 ||
+            !isValidIsoDate(s.performedAt)
         ) {
             return {
                 ok: false,
@@ -473,19 +521,27 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
             };
         }
 
-        const durationSeconds =
-            s.durationSeconds === null || s.durationSeconds === undefined
-                ? null
-                : isFiniteNumber(s.durationSeconds) && s.durationSeconds >= 0
-                    ? Math.round(s.durationSeconds)
-                    : null;
+        let durationSeconds: number | null = null;
+        if (s.durationSeconds !== null && s.durationSeconds !== undefined) {
+            if (
+                !isFiniteNumber(s.durationSeconds) ||
+                s.durationSeconds < 0 ||
+                s.durationSeconds > 86400
+            ) {
+                return {
+                    ok: false,
+                    error: `Invalid durationSeconds on set #${i + 1}.`,
+                };
+            }
+            durationSeconds = Math.round(s.durationSeconds);
+        }
 
         sets.push({
-            exerciseSlug: s.exerciseSlug,
-            weightKg: s.weightKg,
+            exerciseSlug,
+            weightKg: Math.round(s.weightKg * 100) / 100,
             reps: Math.max(0, Math.round(s.reps)),
             durationSeconds,
-            bodyweightKg: s.bodyweightKg,
+            bodyweightKg: Math.round(s.bodyweightKg * 100) / 100,
             performedAt: s.performedAt,
             notes: typeof s.notes === 'string' ? s.notes : null,
         });
@@ -509,10 +565,11 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
                 error: `Template #${i + 1} is missing clientKey or name.`,
             };
         }
-        if (templateClientKeys.has(t.clientKey)) {
+        const clientKey = t.clientKey.trim();
+        if (templateClientKeys.has(clientKey)) {
             return {
                 ok: false,
-                error: `Duplicate template clientKey "${t.clientKey}".`,
+                error: `Duplicate template clientKey "${clientKey}".`,
             };
         }
         const dayOfWeek =
@@ -535,17 +592,18 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
                     error: `Invalid exercise item in template "${t.name}".`,
                 };
             }
-            if (
-                typeof it.exerciseSlug !== 'string' ||
-                !knownSlugs.has(it.exerciseSlug)
-            ) {
+            const exSlug =
+                typeof it.exerciseSlug === 'string'
+                    ? it.exerciseSlug.trim()
+                    : '';
+            if (!knownSlugs.has(exSlug)) {
                 return {
                     ok: false,
                     error: `Unknown exerciseSlug "${String(it.exerciseSlug)}" in template "${t.name}".`,
                 };
             }
             items.push({
-                exerciseSlug: it.exerciseSlug,
+                exerciseSlug: exSlug,
                 sortOrder: isFiniteNumber(it.sortOrder)
                     ? Math.round(it.sortOrder)
                     : j,
@@ -564,18 +622,14 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
         }
 
         const fallbackNow = new Date().toISOString();
-        templateClientKeys.add(t.clientKey);
+        templateClientKeys.add(clientKey);
         templates.push({
-            clientKey: t.clientKey,
+            clientKey,
             name: t.name.trim(),
             dayOfWeek,
             isRestDay: Boolean(t.isRestDay),
-            createdAt: isNonEmptyString(t.createdAt)
-                ? t.createdAt
-                : fallbackNow,
-            updatedAt: isNonEmptyString(t.updatedAt)
-                ? t.updatedAt
-                : fallbackNow,
+            createdAt: isValidIsoDate(t.createdAt) ? t.createdAt : fallbackNow,
+            updatedAt: isValidIsoDate(t.updatedAt) ? t.updatedAt : fallbackNow,
             exercises: items,
         });
     }
@@ -594,8 +648,7 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
             };
         }
         if (
-            typeof ov.dateKey !== 'string' ||
-            !DATE_KEY_REGEX.test(ov.dateKey) ||
+            !isValidCalendarDateKey(ov.dateKey) ||
             typeof ov.overrideType !== 'string' ||
             !VALID_OVERRIDE_TYPES.has(ov.overrideType)
         ) {
@@ -606,8 +659,8 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
         }
         const tplKey =
             typeof ov.templateClientKey === 'string' &&
-            templateClientKeys.has(ov.templateClientKey)
-                ? ov.templateClientKey
+            templateClientKeys.has(ov.templateClientKey.trim())
+                ? ov.templateClientKey.trim()
                 : null;
 
         if (ov.overrideType === 'template' && !tplKey) {
@@ -621,13 +674,13 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
             dateKey: ov.dateKey,
             overrideType: ov.overrideType as CalendarOverrideType,
             templateClientKey: ov.overrideType === 'template' ? tplKey : null,
-            updatedAt: isNonEmptyString(ov.updatedAt)
+            updatedAt: isValidIsoDate(ov.updatedAt)
                 ? ov.updatedAt
                 : new Date().toISOString(),
         });
     }
 
-    const exportedAt = isNonEmptyString(parsed.exportedAt)
+    const exportedAt = isValidIsoDate(parsed.exportedAt)
         ? parsed.exportedAt
         : new Date().toISOString();
 
@@ -715,6 +768,20 @@ export async function restoreHorsePowerBackup(
             );
         }
 
+        // Sync user_profile.bodyweight_kg to newest restored weigh-in
+        const latestMetric = await db.getFirstAsync<{ weight_kg: number }>(
+            `SELECT weight_kg
+       FROM body_metrics
+       ORDER BY date_key DESC, id DESC
+       LIMIT 1`,
+        );
+        if (latestMetric) {
+            await db.runAsync(
+                'UPDATE user_profile SET bodyweight_kg = ? WHERE id = 1',
+                [latestMetric.weight_kg],
+            );
+        }
+
         // 4. Restore archived flags on built-in exercises
         for (const slug of payload.archivedDefaultSlugs) {
             await db.runAsync(
@@ -789,6 +856,7 @@ export async function restoreHorsePowerBackup(
                     set.reps,
                     exMeta.loadType,
                     set.bodyweightKg,
+                    set.exerciseSlug,
                 );
 
             await db.runAsync(

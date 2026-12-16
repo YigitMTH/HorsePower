@@ -26,6 +26,17 @@ import {
 
 const DATE_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
+function isValidCalendarDateKey(raw: string): boolean {
+    if (!DATE_KEY_REGEX.test(raw)) return false;
+    const [y, m, d] = raw.split('-').map((n) => Number.parseInt(n, 10));
+    const date = new Date(y, m - 1, d, 12, 0, 0);
+    return (
+        date.getFullYear() === y &&
+        date.getMonth() === m - 1 &&
+        date.getDate() === d
+    );
+}
+
 function parseDecimal(raw: string): number {
     return Number.parseFloat(raw.trim().replace(',', '.'));
 }
@@ -82,6 +93,16 @@ export function ProfileScreen() {
         }
     }, [profile?.bodyweightKg, profile?.unit]);
 
+    const handleToggleCustomDate = () => {
+        setUseCustomDate((prev) => {
+            const next = !prev;
+            if (next) {
+                setDateInput(toLocalDateKey());
+            }
+            return next;
+        });
+    };
+
     const handleSaveBodyweight = async () => {
         if (!profile || savingBw) return;
 
@@ -106,10 +127,10 @@ export function ProfileScreen() {
         let recordedAt: string | undefined;
         if (useCustomDate) {
             const trimmedDate = dateInput.trim();
-            if (!DATE_KEY_REGEX.test(trimmedDate)) {
+            if (!isValidCalendarDateKey(trimmedDate)) {
                 Alert.alert(
                     'Invalid Date',
-                    'Use YYYY-MM-DD format (e.g. 2026-12-10).',
+                    'Enter a real calendar date in YYYY-MM-DD format (e.g. 2026-12-10).',
                 );
                 return;
             }
@@ -292,10 +313,7 @@ export function ProfileScreen() {
                             BODYWEIGHT LOG ({bodyMetrics.length})
                         </Text>
 
-                        <Pressable
-                            onPress={() => setUseCustomDate((v) => !v)}
-                            hitSlop={6}
-                        >
+                        <Pressable onPress={handleToggleCustomDate} hitSlop={6}>
                             <Text style={styles.linkText}>
                                 {useCustomDate ? 'Use Today' : 'Backfill Date'}
                             </Text>
@@ -366,7 +384,9 @@ export function ProfileScreen() {
                                                     metric.weightKg,
                                                     unit,
                                                 )}
-                                                {idx === 0 ? '  ·  Current' : ''}
+                                                {idx === 0
+                                                    ? '  ·  Current'
+                                                    : ''}
                                             </Text>
                                             <Text style={styles.metricDate}>
                                                 {formatMetricDate(
@@ -511,7 +531,7 @@ export function ProfileScreen() {
                                 Offline JSON Export / Import
                             </Text>
                             <Text style={styles.toolSub}>
-                                Portable slug-mapped backup & atomic restore
+                                Portable .json file backup & atomic restore
                             </Text>
                         </View>
                         <Ionicons
@@ -522,7 +542,7 @@ export function ProfileScreen() {
                     </Pressable>
 
                     <Text style={styles.versionFoot}>
-                        HorsePower v0.2.0 · 100% Offline SQLite
+                        HorsePower v0.2.1 · 100% Offline SQLite
                     </Text>
                 </View>
             </ScrollView>

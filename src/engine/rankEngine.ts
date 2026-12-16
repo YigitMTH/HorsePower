@@ -3,6 +3,7 @@ import {
     BODY_REGION_ORDER,
     DURATION_STANDARDS,
     SUPPLEMENTAL_EXERCISE_STANDARDS,
+    TARGET_MUSCLE_TO_REGION,
 } from '../data/exerciseAnatomy';
 import {
     ALL_RANK_SLOTS,
@@ -28,6 +29,28 @@ import {
     WorkoutSet,
 } from '../types';
 
+/**
+ * Biomechanical fraction of bodyweight actually lifted for partial-BW exercises.
+ * Exercises omitted here default to 1.0 (e.g. pull-up, chin-up, dip).
+ */
+export const BODYWEIGHT_LOAD_FACTORS: Record<string, number> = {
+    'push-up': 0.65,
+    'hanging-leg-raise': 0.35,
+};
+
+/** Realistic BW-ratio standards calibrated to BODYWEIGHT_LOAD_FACTORS */
+const BODYWEIGHT_EXERCISE_STANDARDS: Record<string, ExerciseStandard> = {
+    'push-up': {
+        slug: 'push-up',
+        male: [0, 0.65, 0.9, 1.15, 1.4, 1.65, 1.95],
+        female: [0, 0.45, 0.65, 0.85, 1.05, 1.25, 1.5],
+    },
+    'hanging-leg-raise': {
+        slug: 'hanging-leg-raise',
+        male: [0, 0.3, 0.45, 0.6, 0.78, 0.95, 1.15],
+        female: [0, 0.25, 0.38, 0.5, 0.65, 0.8, 0.95],
+    },
+};
 
 function roundTo(value: number, decimals = 1): number {
     const factor = Math.pow(10, decimals);
@@ -43,22 +66,39 @@ function isOnOrAfter(isoDate: string, sinceDate: string): boolean {
     return isoDate >= sinceDate;
 }
 
+function hasExplicitBodyMapStandard(slug: string): boolean {
+    return (
+        slug in EXERCISE_STANDARDS ||
+        slug in SUPPLEMENTAL_EXERCISE_STANDARDS ||
+        slug in BODYWEIGHT_EXERCISE_STANDARDS ||
+        slug in DURATION_STANDARDS
+    );
+}
+
 /**
  * Converts logged input weight into effective total load based on equipment type.
  * - barbell / machine: logged total weight
  * - dumbbell_single: per-hand weight * 2
- * - bodyweight_plus: user bodyweight + added weight (0 for strict BW, negative for assisted)
+ * - bodyweight_plus: bodyweight * exercise factor + added/assisted weight
  */
 export function calculateEffectiveLoadKg(
     loggedWeightKg: number,
     loadType: LoadType,
     bodyweightKg: number,
+    exerciseSlug?: string,
 ): number {
     switch (loadType) {
         case 'dumbbell_single':
             return Math.max(0, roundTo(loggedWeightKg * 2, 1));
-        case 'bodyweight_plus':
-            return Math.max(0, roundTo(Math.max(0, bodyweightKg) + loggedWeightKg, 1));
+        case 'bodyweight_plus': {
+            const bwFactor = exerciseSlug
+                ? BODYWEIGHT_LOAD_FACTORS[exerciseSlug] ?? 1
+                : 1;
+            return Math.max(
+                0,
+                roundTo(Math.max(0, bodyweightKg) * bwFactor + loggedWeightKg, 1),
+            );
+        }
         case 'barbell':
         case 'machine':
         default:
@@ -91,11 +131,13 @@ export function calculateSet1RM(
     reps: number,
     loadType: LoadType,
     bodyweightKg: number,
+    exerciseSlug?: string,
 ): number {
     const effectiveLoad = calculateEffectiveLoadKg(
         loggedWeightKg,
         loadType,
         bodyweightKg,
+        exerciseSlug,
     );
     return calculateEpley1RM(effectiveLoad, reps);
 }
@@ -109,6 +151,9 @@ export function getExerciseStandard(
     }
     if (SUPPLEMENTAL_EXERCISE_STANDARDS[exerciseSlug]) {
         return SUPPLEMENTAL_EXERCISE_STANDARDS[exerciseSlug];
+    }
+    if (BODYWEIGHT_EXERCISE_STANDARDS[exerciseSlug]) {
+        return BODYWEIGHT_EXERCISE_STANDARDS[exerciseSlug];
     }
     if (loadType === 'bodyweight_plus') {
         return FALLBACK_BODYWEIGHT_STANDARD;
@@ -137,7 +182,6 @@ export function calculateRankFrom1RM({
                                      }: CalculateRankFrom1RMParams): RankResult {
     const safe1Rm = Math.max(0, roundTo(estimated1RmKg, 1));
 
-    // Guard against invalid/unset bodyweight so we never produce NaN or Infinity
     if (bodyweightKg <= 0) {
         return {
             tier: RANK_TIERS[0],
@@ -172,7 +216,6 @@ export function calculateRankFrom1RM({
     let continuousScore = tier.level;
 
     if (isMaxTier) {
-        // Controlled headroom above Sleipnir floor (7.0 -> MAX_SLOT_SCORE)
         const prevMinRatio = thresholds[tierIndex - 1];
         const maxMinRatio = thresholds[tierIndex];
         const prevSpan = maxMinRatio - prevMinRatio;
@@ -189,7 +232,6 @@ export function calculateRankFrom1RM({
         const span = nextMinRatio - currentMinRatio;
 
         const rawProgress = span > 0 ? (ratio - currentMinRatio) / span : 0;
-        // Cap below 1.0 until the next tier threshold is actually crossed
         const clampedProgress = Math.min(0.999, Math.max(0, rawProgress));
         progressToNext = roundTo(clampedProgress, 3);
         continuousScore = Math.min(
@@ -235,7 +277,13 @@ export function calculateRankFromSet({
                                          targetBodyweightKg,
                                          gender,
                                      }: CalculateRankFromSetParams): RankResult {
-    const estimated1RmKg = calculateSet1RM(weightKg, reps, loadType, bodyweightKg);
+    const estimated1RmKg = calculateSet1RM(
+        weightKg,
+        reps,
+        loadType,
+        bodyweightKg,
+        exerciseSlug,
+    );
     return calculateRankFrom1RM({
         exerciseSlug,
         estimated1RmKg,
@@ -248,7 +296,7 @@ export function calculateRankFromSet({
 
 /**
  * Finds the best rank achieved for a single exercise across its logged sets.
- * Duration-based exercises (plank, cardio, holds) bypass Epley 1RM math entirely.
+ * Duration-based exercises bypass Epley 1RM math and use DURATION_STANDARDS where defined.
  */
 export function calculateBestRankForExercise(
     exercise: Exercise,
@@ -386,6 +434,7 @@ export function calculateBestRankForExercise(
             set.reps,
             exercise.loadType,
             bwSnapshot,
+            exercise.slug,
         );
 
         const candidate = calculateRankFrom1RM({
@@ -419,6 +468,7 @@ export function calculateBestRankForExercise(
         })
     );
 }
+
 function getMaxAllowedLevel(filledSlotsCount: number): number {
     if (filledSlotsCount >= 5) return 7; // Up to Sleipnir
     if (filledSlotsCount >= 3) return 5; // Up to Clydesdale
@@ -447,6 +497,8 @@ interface CalculateOverallRankParams {
     gender: Gender;
     fallbackBodyweightKg: number;
     options?: RankCalculationOptions;
+    /** Optional precomputed per-slug ranks to avoid a second pass over allSets */
+    precomputedRanks?: Record<string, RankResult>;
 }
 
 /**
@@ -461,20 +513,29 @@ export function calculateOverallRank({
                                          gender,
                                          fallbackBodyweightKg,
                                          options,
+                                         precomputedRanks,
                                      }: CalculateOverallRankParams): OverallRankResult {
-    const setsByExercise = new Map<number, WorkoutSet[]>();
-    for (const set of sets) {
-        if (set.reps <= 0) {
-            continue;
-        }
-        if (options?.sinceDate && !isOnOrAfter(set.performedAt, options.sinceDate)) {
-            continue;
-        }
-        const bucket = setsByExercise.get(set.exerciseId);
-        if (bucket) {
-            bucket.push(set);
-        } else {
-            setsByExercise.set(set.exerciseId, [set]);
+    const usePrecomputed = Boolean(precomputedRanks && !options?.sinceDate);
+
+    let setsByExercise: Map<number, WorkoutSet[]> | null = null;
+    if (!usePrecomputed) {
+        setsByExercise = new Map<number, WorkoutSet[]>();
+        for (const set of sets) {
+            if (set.reps <= 0) {
+                continue;
+            }
+            if (
+                options?.sinceDate &&
+                !isOnOrAfter(set.performedAt, options.sinceDate)
+            ) {
+                continue;
+            }
+            const bucket = setsByExercise.get(set.exerciseId);
+            if (bucket) {
+                bucket.push(set);
+            } else {
+                setsByExercise.set(set.exerciseId, [set]);
+            }
         }
     }
 
@@ -484,20 +545,25 @@ export function calculateOverallRank({
         if (!exercise.rankSlot || exercise.trackingMode === 'duration') {
             continue;
         }
-        const exerciseSets = setsByExercise.get(exercise.id);
-        if (!exerciseSets || exerciseSets.length === 0) {
-            continue;
+
+        let rank: RankResult | undefined;
+        if (usePrecomputed && precomputedRanks) {
+            rank = precomputedRanks[exercise.slug];
+        } else {
+            const exerciseSets = setsByExercise?.get(exercise.id);
+            if (!exerciseSets || exerciseSets.length === 0) {
+                continue;
+            }
+            rank = calculateBestRankForExercise(
+                exercise,
+                exerciseSets,
+                gender,
+                fallbackBodyweightKg,
+                options,
+            );
         }
 
-        const rank = calculateBestRankForExercise(
-            exercise,
-            exerciseSets,
-            gender,
-            fallbackBodyweightKg,
-            options,
-        );
-
-        if (rank.estimated1RmKg <= 0) {
+        if (!rank || rank.estimated1RmKg <= 0) {
             continue;
         }
 
@@ -518,9 +584,9 @@ export function calculateOverallRank({
         }
     }
 
-    const slotBreakdown = ALL_RANK_SLOTS.map((slot) => bestBySlot.get(slot)).filter(
-        (entry): entry is SlotRankSummary => entry !== undefined,
-    );
+    const slotBreakdown = ALL_RANK_SLOTS.map((slot) =>
+        bestBySlot.get(slot),
+    ).filter((entry): entry is SlotRankSummary => entry !== undefined);
 
     const totalSlotsCount = ALL_RANK_SLOTS.length;
     const filledSlotsCount = slotBreakdown.length;
@@ -544,7 +610,8 @@ export function calculateOverallRank({
 
     const avgScore =
         slotBreakdown.reduce(
-            (sum, entry) => sum + Math.min(MAX_SLOT_SCORE, entry.rank.continuousScore),
+            (sum, entry) =>
+                sum + Math.min(MAX_SLOT_SCORE, entry.rank.continuousScore),
             0,
         ) / filledSlotsCount;
 
@@ -573,10 +640,15 @@ export function calculateOverallRank({
     let slotsNeededToUnlock = 0;
 
     if (isCapped) {
-        const requiredSlotsForNextCap = getRequiredSlotsForLevel(effectiveLevel + 1);
+        const requiredSlotsForNextCap = getRequiredSlotsForLevel(
+            effectiveLevel + 1,
+        );
         const nextCapMaxLevel = getMaxAllowedLevel(requiredSlotsForNextCap);
         nextCapTier = getTierByLevel(Math.min(uncappedLevel, nextCapMaxLevel));
-        slotsNeededToUnlock = Math.max(0, requiredSlotsForNextCap - filledSlotsCount);
+        slotsNeededToUnlock = Math.max(
+            0,
+            requiredSlotsForNextCap - filledSlotsCount,
+        );
     }
 
     return {
@@ -597,6 +669,8 @@ export function calculateOverallRank({
 /**
  * Computes head-to-toe Body Region ranks (Shoulders -> Chest -> Back -> Arms -> Core -> Legs)
  * for the Body-to-Rank silhouette using precomputed per-exercise ranks.
+ * - Only exercises with explicit standards qualify (prevents fallback inflation).
+ * - Full-body ranked holds/lifts (e.g. Dead Hang) project onto their targetMuscles regions.
  */
 export function calculateBodyRegionRanks(
     exercises: Exercise[],
@@ -608,11 +682,10 @@ export function calculateBodyRegionRanks(
     >();
 
     for (const exercise of exercises) {
-        if (exercise.muscleGroup === 'full_body') {
+        if (!hasExplicitBodyMapStandard(exercise.slug)) {
             continue;
         }
 
-        const region = exercise.muscleGroup as BodyRegion;
         const rank = exerciseRanks[exercise.slug];
         const hasStrengthScore = Boolean(rank && rank.estimated1RmKg > 0);
         const hasDurationScore = Boolean(
@@ -622,20 +695,36 @@ export function calculateBodyRegionRanks(
             continue;
         }
 
-        const current = bestByRegion.get(region);
-        if (
-            !current ||
-            rank.continuousScore > current.rank.continuousScore ||
-            (rank.continuousScore === current.rank.continuousScore &&
-                rank.bodyweightRatio > current.rank.bodyweightRatio)
-        ) {
-            bestByRegion.set(region, { exercise, rank });
+        const targetRegions: BodyRegion[] = [];
+        if (exercise.muscleGroup === 'full_body') {
+            const seen = new Set<BodyRegion>();
+            for (const muscle of exercise.targetMuscles) {
+                const mapped = TARGET_MUSCLE_TO_REGION[muscle];
+                if (mapped && !seen.has(mapped)) {
+                    seen.add(mapped);
+                    targetRegions.push(mapped);
+                }
+            }
+        } else {
+            targetRegions.push(exercise.muscleGroup as BodyRegion);
+        }
+
+        for (const region of targetRegions) {
+            const current = bestByRegion.get(region);
+            if (
+                !current ||
+                rank.continuousScore > current.rank.continuousScore ||
+                (rank.continuousScore === current.rank.continuousScore &&
+                    rank.bodyweightRatio > current.rank.bodyweightRatio)
+            ) {
+                bestByRegion.set(region, { exercise, rank });
+            }
         }
     }
 
     return BODY_REGION_ORDER.map((region) => {
-        const match = bestByRegion.get(region);
-        if (!match) {
+        const entry = bestByRegion.get(region);
+        if (!entry) {
             return {
                 region,
                 label: BODY_REGION_LABELS[region],
@@ -651,10 +740,10 @@ export function calculateBodyRegionRanks(
             region,
             label: BODY_REGION_LABELS[region],
             isLogged: true,
-            exerciseId: match.exercise.id,
-            exerciseSlug: match.exercise.slug,
-            exerciseName: match.exercise.name,
-            rank: match.rank,
+            exerciseId: entry.exercise.id,
+            exerciseSlug: entry.exercise.slug,
+            exerciseName: entry.exercise.name,
+            rank: entry.rank,
         };
     });
 }

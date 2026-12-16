@@ -34,19 +34,13 @@ export interface MilestoneProgress {
     subtitle: string;
     accentColor: string;
     formatKind: MilestoneFormatKind;
-    /** Completed tier count (0 = working toward first threshold) */
     level: number;
     maxLevel: number;
     isMaxed: boolean;
-    /** Raw canonical metric (kg, seconds, days, or pattern count 0..5) */
     currentValue: number;
-    /** Raw canonical threshold for the next tier (null if maxed) */
     nextTarget: number | null;
-    /** 0..1 progress within the current level */
     progress: number;
-    /** 0..100 integer percentage for display */
     percent: number;
-    /** Optional pre-labeled strings for Full Harness tier names */
     currentLabelOverride?: string;
     nextLabelOverride?: string;
 }
@@ -142,7 +136,6 @@ export function calculateMilestones({
         exerciseById.set(ex.id, ex);
     }
 
-    // 1. Iron Trifecta: best Horizontal Push + Squat + Hinge estimated 1RM
     let ironTrifectaKg = 0;
     for (const entry of overallRank.slotBreakdown) {
         if (
@@ -155,7 +148,6 @@ export function calculateMilestones({
     }
     ironTrifectaKg = Math.round(ironTrifectaKg * 10) / 10;
 
-    // 2, 3, 4, 5: Single pass over all sets
     let lifetimeTonnageKg = 0;
     let totalDurationSeconds = 0;
     const sessionTonnageByDay = new Map<string, number>();
@@ -182,6 +174,7 @@ export function calculateMilestones({
             set.weightKg,
             ex?.loadType ?? 'barbell',
             set.bodyweightKg,
+            ex?.slug,
         );
         const setVolumeKg = effectiveLoadKg * set.reps;
 
@@ -215,15 +208,13 @@ export function calculateMilestones({
         totalDurationSeconds,
         LONG_STRIDE_DURATION_TIERS_SEC,
     );
-
-    // 6. Full Harness: raise all 5 core movement patterns together
     const fullHarness = buildFullHarnessMilestone(overallRank);
 
     return [
         {
             id: 'iron_trifecta',
             title: 'Iron Trifecta',
-            subtitle: 'Push + Squat + Hinge 1RM Total',
+            subtitle: 'Push + Squat + Hinge 1RM (Incl. Machines)',
             accentColor: '#F43F5E',
             formatKind: 'weight',
             currentValue: ironTrifectaKg,

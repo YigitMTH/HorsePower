@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { BodyRankMap } from '../components/BodyRankMap';
 import { ScreenShell } from '../components/ScreenShell';
+import { hasDurationStandard } from '../data/exerciseAnatomy';
 import { ALL_RANK_SLOTS, RANK_SLOT_LABELS } from '../data/rankStandards';
 import {
     formatMilestoneMetric,
@@ -56,7 +57,7 @@ export function RanksScreen({ navigation }: Props) {
     };
 
     const handlePressSlot = (slot: RankSlot, loggedSlug?: string) => {
-        if (loggedSlug) {
+        if (loggedSlug && exercises.some((ex) => ex.slug === loggedSlug)) {
             jumpToExercise(loggedSlug);
             return;
         }
@@ -70,13 +71,15 @@ export function RanksScreen({ navigation }: Props) {
         region: BodyRegion,
         loggedSlug: string | null,
     ) => {
-        if (loggedSlug) {
+        if (loggedSlug && exercises.some((ex) => ex.slug === loggedSlug)) {
             jumpToExercise(loggedSlug);
             return;
         }
         const match = exercises.find(
             (ex) =>
-                ex.muscleGroup === region && ex.trackingMode === 'weight_reps',
+                ex.muscleGroup === region &&
+                (ex.trackingMode === 'weight_reps' ||
+                    hasDurationStandard(ex.slug)),
         );
         jumpToExercise(match?.slug);
     };
@@ -102,14 +105,16 @@ export function RanksScreen({ navigation }: Props) {
                     <Pressable
                         style={[
                             styles.segmentButton,
-                            viewMode === 'patterns' && styles.segmentButtonActive,
+                            viewMode === 'patterns' &&
+                            styles.segmentButtonActive,
                         ]}
                         onPress={() => setViewMode('patterns')}
                     >
                         <Text
                             style={[
                                 styles.segmentText,
-                                viewMode === 'patterns' && styles.segmentTextActive,
+                                viewMode === 'patterns' &&
+                                styles.segmentTextActive,
                             ]}
                         >
                             Patterns
@@ -119,14 +124,16 @@ export function RanksScreen({ navigation }: Props) {
                     <Pressable
                         style={[
                             styles.segmentButton,
-                            viewMode === 'body_map' && styles.segmentButtonActive,
+                            viewMode === 'body_map' &&
+                            styles.segmentButtonActive,
                         ]}
                         onPress={() => setViewMode('body_map')}
                     >
                         <Text
                             style={[
                                 styles.segmentText,
-                                viewMode === 'body_map' && styles.segmentTextActive,
+                                viewMode === 'body_map' &&
+                                styles.segmentTextActive,
                             ]}
                         >
                             Body Map
@@ -143,7 +150,9 @@ export function RanksScreen({ navigation }: Props) {
                 >
                     <View style={styles.heroTop}>
                         <View>
-                            <Text style={styles.heroLabel}>OVERALL HORSEPOWER</Text>
+                            <Text style={styles.heroLabel}>
+                                OVERALL HORSEPOWER
+                            </Text>
                             <Text
                                 style={[
                                     styles.heroRankName,
@@ -157,8 +166,8 @@ export function RanksScreen({ navigation }: Props) {
 
                         <View style={styles.patternPill}>
                             <Text style={styles.patternPillText}>
-                                {overallRank.filledSlotsCount}/{overallRank.totalSlotsCount}{' '}
-                                patterns
+                                {overallRank.filledSlotsCount}/
+                                {overallRank.totalSlotsCount} patterns
                             </Text>
                         </View>
                     </View>
@@ -169,7 +178,8 @@ export function RanksScreen({ navigation }: Props) {
                                 styles.progressFill,
                                 {
                                     width: `${Math.round(overallRank.progressToNext * 100)}%`,
-                                    backgroundColor: overallRank.effectiveRank.color,
+                                    backgroundColor:
+                                    overallRank.effectiveRank.color,
                                 },
                             ]}
                         />
@@ -192,7 +202,8 @@ export function RanksScreen({ navigation }: Props) {
                     <View style={styles.capBanner}>
                         <Text style={styles.capBannerText}>
                             🔒{' '}
-                            {overallRank.nextCapTier.level < overallRank.uncappedRank.level
+                            {overallRank.nextCapTier.level <
+                            overallRank.uncappedRank.level
                                 ? `${overallRank.uncappedRank.name} pace — log ${overallRank.slotsNeededToUnlock} more movement ${overallRank.slotsNeededToUnlock === 1 ? 'pattern' : 'patterns'} to unlock ${overallRank.nextCapTier.name} cap.`
                                 : `${overallRank.nextCapTier.name} ready — log ${overallRank.slotsNeededToUnlock} more movement ${overallRank.slotsNeededToUnlock === 1 ? 'pattern' : 'patterns'} to unlock.`}
                         </Text>
@@ -208,7 +219,9 @@ export function RanksScreen({ navigation }: Props) {
                 ) : (
                     <>
                         {/* 5 Core Pattern Cards */}
-                        <Text style={styles.sectionTitle}>MOVEMENT PATTERNS</Text>
+                        <Text style={styles.sectionTitle}>
+                            MOVEMENT PATTERNS
+                        </Text>
 
                         {ALL_RANK_SLOTS.map((slot) => {
                             const entry = slotMap.get(slot);
@@ -217,7 +230,10 @@ export function RanksScreen({ navigation }: Props) {
                                 return (
                                     <Pressable
                                         key={slot}
-                                        style={[styles.card, styles.emptySlotCard]}
+                                        style={[
+                                            styles.card,
+                                            styles.emptySlotCard,
+                                        ]}
                                         onPress={() => handlePressSlot(slot)}
                                     >
                                         <View style={styles.slotHeader}>
@@ -230,8 +246,10 @@ export function RanksScreen({ navigation }: Props) {
                                         </View>
                                         <Text style={styles.emptySlotHint}>
                                             Tap to log a{' '}
-                                            {RANK_SLOT_LABELS[slot].toLowerCase()} lift and
-                                            fill this slot.
+                                            {RANK_SLOT_LABELS[
+                                                slot
+                                                ].toLowerCase()}{' '}
+                                            lift and fill this slot.
                                         </Text>
                                     </Pressable>
                                 );
@@ -244,13 +262,18 @@ export function RanksScreen({ navigation }: Props) {
                                     key={slot}
                                     style={styles.card}
                                     onPress={() =>
-                                        handlePressSlot(slot, entry.exerciseSlug)
+                                        handlePressSlot(
+                                            slot,
+                                            entry.exerciseSlug,
+                                        )
                                     }
                                 >
                                     <View style={styles.slotHeader}>
                                         <View style={{ flex: 1 }}>
                                             <Text style={styles.slotOverline}>
-                                                {RANK_SLOT_LABELS[slot].toUpperCase()}
+                                                {RANK_SLOT_LABELS[
+                                                    slot
+                                                    ].toUpperCase()}
                                             </Text>
                                             <Text style={styles.slotName}>
                                                 {entry.exerciseName}
@@ -262,7 +285,8 @@ export function RanksScreen({ navigation }: Props) {
                                                 styles.tierPill,
                                                 {
                                                     backgroundColor: `${rank.tier.color}22`,
-                                                    borderColor: rank.tier.color,
+                                                    borderColor:
+                                                    rank.tier.color,
                                                 },
                                             ]}
                                         >
@@ -272,7 +296,8 @@ export function RanksScreen({ navigation }: Props) {
                                                     { color: rank.tier.color },
                                                 ]}
                                             >
-                                                Tier {rank.tier.level} · {rank.tier.name}
+                                                Tier {rank.tier.level} ·{' '}
+                                                {rank.tier.name}
                                             </Text>
                                         </View>
                                     </View>
@@ -280,7 +305,10 @@ export function RanksScreen({ navigation }: Props) {
                                     <Text style={styles.slotStats}>
                                         Best Est. 1RM:{' '}
                                         <Text style={styles.highlightValue}>
-                                            {formatWeight(rank.estimated1RmKg, unit)}
+                                            {formatWeight(
+                                                rank.estimated1RmKg,
+                                                unit,
+                                            )}
                                         </Text>{' '}
                                         ({rank.bodyweightRatio}x BW)
                                     </Text>
@@ -291,7 +319,8 @@ export function RanksScreen({ navigation }: Props) {
                                                 styles.progressFill,
                                                 {
                                                     width: `${Math.round(rank.progressToNext * 100)}%`,
-                                                    backgroundColor: rank.tier.color,
+                                                    backgroundColor:
+                                                    rank.tier.color,
                                                 },
                                             ]}
                                         />
@@ -301,7 +330,9 @@ export function RanksScreen({ navigation }: Props) {
                         })}
 
                         {/* Stable Milestones */}
-                        <Text style={styles.sectionTitle}>STABLE MILESTONES</Text>
+                        <Text style={styles.sectionTitle}>
+                            STABLE MILESTONES
+                        </Text>
 
                         {milestones.map((item) => {
                             const currentText =
@@ -355,7 +386,8 @@ export function RanksScreen({ navigation }: Props) {
                                                 styles.levelPill,
                                                 {
                                                     backgroundColor: `${item.accentColor}22`,
-                                                    borderColor: item.accentColor,
+                                                    borderColor:
+                                                    item.accentColor,
                                                 },
                                             ]}
                                         >
@@ -387,7 +419,8 @@ export function RanksScreen({ navigation }: Props) {
                                                 styles.progressFill,
                                                 {
                                                     width: `${Math.round(item.progress * 100)}%`,
-                                                    backgroundColor: item.accentColor,
+                                                    backgroundColor:
+                                                    item.accentColor,
                                                 },
                                             ]}
                                         />

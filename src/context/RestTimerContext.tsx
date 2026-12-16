@@ -7,7 +7,7 @@ import React, {
     useRef,
     useState,
 } from 'react';
-import { AppState, AppStateStatus } from 'react-native';
+import { AppState, AppStateStatus, Vibration } from 'react-native';
 
 interface RestTimerControlValue {
     isRunning: boolean;
@@ -42,9 +42,9 @@ export function RestTimerProvider({ children }: { children: React.ReactNode }) {
         const diffSeconds = Math.ceil((endTime - Date.now()) / 1000);
         if (diffSeconds <= 0) {
             targetEndTimeRef.current = null;
-            setTargetEndTime(null);
-            setTotalSeconds(0);
+            setTargetEndTime(null); // (varsa)
             setRemainingSeconds(0);
+            Vibration.vibrate([0, 250, 120, 250]);
             return;
         }
 

@@ -1,11 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
 import React, { useState } from 'react';
 import {
     Alert,
     Modal,
     Pressable,
     ScrollView,
-    Share,
     StyleSheet,
     Text,
     TextInput,
@@ -35,10 +37,13 @@ export function BackupModal({
     const insets = useSafeAreaInsets();
 
     const [exporting, setExporting] = useState(false);
-    const [exportedJson, setExportedJson] = useState<string | null>(null);
-    const [showRawExport, setShowRawExport] = useState(false);
+    const [lastExportFile, setLastExportFile] = useState<string | null>(null);
 
+    const [pickingFile, setPickingFile] = useState(false);
+    const [pickedFileName, setPickedFileName] = useState<string | null>(null);
+    const [showPasteFallback, setShowPasteFallback] = useState(false);
     const [importInput, setImportInput] = useState('');
+
     const [validationError, setValidationError] = useState<string | null>(null);
     const [validatedPayload, setValidatedPayload] =
         useState<HorsePowerBackupV1 | null>(null);
@@ -46,41 +51,8 @@ export function BackupModal({
         useState<BackupSummary | null>(null);
     const [restoring, setRestoring] = useState(false);
 
-    const handleExportShare = async () => {
-        if (exporting) return;
-        setExporting(true);
-        try {
-            const payload = await exportHorsePowerBackup();
-            const json = JSON.stringify(payload, null, 2);
-            setExportedJson(json);
-
-            await Share.share({
-                title: 'HorsePower Backup JSON',
-                message: json,
-            });
-        } catch (err) {
-            Alert.alert('Export Failed', String(err));
-        } finally {
-            setExporting(false);
-        }
-    };
-
-    const handleGeneratePreview = async () => {
-        if (exporting) return;
-        setExporting(true);
-        try {
-            const payload = await exportHorsePowerBackup();
-            setExportedJson(JSON.stringify(payload, null, 2));
-            setShowRawExport(true);
-        } catch (err) {
-            Alert.alert('Export Failed', String(err));
-        } finally {
-            setExporting(false);
-        }
-    };
-
-    const handleValidateImport = () => {
-        const result = validateBackupJson(importInput);
+    const applyValidation = (rawJson: string, sourceLabel?: string) => {
+        const result = validateBackupJson(rawJson);
         if (!result.ok) {
             setValidationError(result.error);
             setValidatedPayload(null);
@@ -90,6 +62,71 @@ export function BackupModal({
         setValidationError(null);
         setValidatedPayload(result.payload);
         setValidatedSummary(result.summary);
+        if (sourceLabel) {
+            setPickedFileName(sourceLabel);
+        }
+    };
+
+    const handleExportFile = async () => {
+        if (exporting) return;
+        setExporting(true);
+        try {
+            const payload = await exportHorsePowerBackup();
+            const json = JSON.stringify(payload, null, 2);
+            const dateStamp = new Date().toISOString().slice(0, 10);
+            const fileName = `horsepower-backup-${dateStamp}.json`;
+
+            const file = new File(Paths.cache, fileName);
+            file.create({ overwrite: true });
+            file.write(json);
+            setLastExportFile(fileName);
+
+            const canShare = await Sharing.isAvailableAsync();
+            if (!canShare) {
+                Alert.alert(
+                    'Sharing Unavailable',
+                    `Saved ${fileName} to cache, but file sharing is not available on this device.`,
+                );
+                return;
+            }
+
+            await Sharing.shareAsync(file.uri, {
+                mimeType: 'application/json',
+                dialogTitle: 'Export HorsePower Backup',
+                UTI: 'public.json',
+            });
+        } catch (err) {
+            Alert.alert('Export Failed', String(err));
+        } finally {
+            setExporting(false);
+        }
+    };
+
+    const handlePickBackupFile = async () => {
+        if (pickingFile) return;
+        setPickingFile(true);
+        try {
+            const result = await DocumentPicker.getDocumentAsync({
+                type: ['application/json', 'text/plain', '*/*'],
+                copyToCacheDirectory: true,
+                multiple: false,
+            });
+
+            if (result.canceled || !result.assets || result.assets.length === 0) {
+                return;
+            }
+
+            const asset = result.assets[0];
+            const pickedFile = new File(asset.uri);
+            const content = await pickedFile.text();
+            applyValidation(content, asset.name || 'backup.json');
+        } catch (err) {
+            setValidationError(`Could not read file: ${String(err)}`);
+            setValidatedPayload(null);
+            setValidatedSummary(null);
+        } finally {
+            setPickingFile(false);
+        }
     };
 
     const confirmAtomicRestore = () => {
@@ -109,6 +146,7 @@ export function BackupModal({
                             await restoreHorsePowerBackup(validatedPayload);
                             await onRestored();
                             setImportInput('');
+                            setPickedFileName(null);
                             setValidatedPayload(null);
                             setValidatedSummary(null);
                             setValidationError(null);
@@ -151,7 +189,7 @@ export function BackupModal({
                     <View>
                         <Text style={styles.title}>Offline JSON Backup</Text>
                         <Text style={styles.subtitle}>
-                            Slug-mapped · Atomic SQLite restore
+                            Portable .json file · Atomic SQLite restore
                         </Text>
                     </View>
 
@@ -168,99 +206,123 @@ export function BackupModal({
                     contentContainerStyle={styles.scroll}
                     keyboardShouldPersistTaps="handled"
                 >
-                    {/* Export Card */}
+                    {/* Export .json File Card */}
                     <View style={styles.card}>
-                        <Text style={styles.sectionTitle}>EXPORT BACKUP</Text>
+                        <Text style={styles.sectionTitle}>EXPORT .JSON FILE</Text>
                         <Text style={styles.bodyText}>
-                            Exports your profile, bodyweight history, custom
+                            Saves your profile, bodyweight history, custom
                             exercises, archived flags, workout sets, templates,
-                            and calendar overrides as portable JSON.
+                            and calendar overrides into a portable .json file.
                         </Text>
 
-                        <View style={styles.btnRow}>
-                            <Pressable
-                                style={[
-                                    styles.primaryBtn,
-                                    { flex: 1 },
-                                    exporting && styles.buttonDisabled,
-                                ]}
-                                onPress={handleExportShare}
-                                disabled={exporting}
-                            >
-                                <Ionicons
-                                    name="share-outline"
-                                    size={16}
-                                    color="#0F172A"
-                                />
-                                <Text style={styles.primaryBtnText}>
-                                    {exporting ? 'Preparing...' : 'Share JSON'}
-                                </Text>
-                            </Pressable>
+                        <Pressable
+                            style={[
+                                styles.primaryBtn,
+                                exporting && styles.buttonDisabled,
+                            ]}
+                            onPress={handleExportFile}
+                            disabled={exporting}
+                        >
+                            <Ionicons
+                                name="download-outline"
+                                size={17}
+                                color="#0F172A"
+                            />
+                            <Text style={styles.primaryBtnText}>
+                                {exporting
+                                    ? 'Preparing .json...'
+                                    : 'Export .json Backup'}
+                            </Text>
+                        </Pressable>
+
+                        {lastExportFile && (
+                            <Text style={styles.fileHint}>
+                                Last exported: {lastExportFile}
+                            </Text>
+                        )}
+                    </View>
+
+                    {/* Import .json File Card */}
+                    <View style={styles.card}>
+                        <View style={styles.cardHeaderRow}>
+                            <Text style={styles.sectionTitle}>
+                                IMPORT & RESTORE
+                            </Text>
 
                             <Pressable
-                                style={styles.secondaryBtn}
-                                onPress={
-                                    exportedJson
-                                        ? () => setShowRawExport((v) => !v)
-                                        : handleGeneratePreview
+                                onPress={() =>
+                                    setShowPasteFallback((v) => !v)
                                 }
+                                hitSlop={6}
                             >
-                                <Text style={styles.secondaryBtnText}>
-                                    {showRawExport ? 'Hide Raw' : 'View Raw'}
+                                <Text style={styles.linkText}>
+                                    {showPasteFallback
+                                        ? 'Hide Paste'
+                                        : 'Paste JSON'}
                                 </Text>
                             </Pressable>
                         </View>
 
-                        {showRawExport && exportedJson && (
-                            <TextInput
-                                style={styles.rawBox}
-                                value={exportedJson}
-                                multiline
-                                editable={false}
-                                selectTextOnFocus
-                            />
-                        )}
-                    </View>
-
-                    {/* Import Card */}
-                    <View style={styles.card}>
-                        <Text style={styles.sectionTitle}>IMPORT & RESTORE</Text>
                         <Text style={styles.bodyText}>
-                            Paste a HorsePower backup JSON below. We validate
-                            every slug and field before touching your local
-                            database.
+                            Select a HorsePower .json backup file from your
+                            device. Every slug, date, and value is validated
+                            before touching SQLite.
                         </Text>
 
-                        <TextInput
-                            style={styles.importInput}
-                            value={importInput}
-                            onChangeText={(text) => {
-                                setImportInput(text);
-                                setValidatedPayload(null);
-                                setValidatedSummary(null);
-                                setValidationError(null);
-                            }}
-                            placeholder='{"app":"HorsePower","schemaVersion":1,...}'
-                            placeholderTextColor="#64748B"
-                            multiline
-                            textAlignVertical="top"
-                            autoCorrect={false}
-                            autoCapitalize="none"
-                        />
-
                         <Pressable
-                            style={styles.validateBtn}
-                            onPress={handleValidateImport}
+                            style={[
+                                styles.validateBtn,
+                                pickingFile && styles.buttonDisabled,
+                            ]}
+                            onPress={handlePickBackupFile}
+                            disabled={pickingFile}
                         >
                             <Ionicons
-                                name="shield-checkmark-outline"
-                                size={16}
+                                name="folder-open-outline"
+                                size={17}
                                 color="#67C5AF"
                             />
                             <Text style={styles.validateBtnText}>
-                                Validate Backup JSON
+                                {pickingFile
+                                    ? 'Reading File...'
+                                    : 'Select .json Backup File'}
                             </Text>
                         </Pressable>
+
+                        {showPasteFallback && (
+                            <View style={styles.pasteBox}>
+                                <TextInput
+                                    style={styles.importInput}
+                                    value={importInput}
+                                    onChangeText={(text) => {
+                                        setImportInput(text);
+                                        setValidatedPayload(null);
+                                        setValidatedSummary(null);
+                                        setValidationError(null);
+                                    }}
+                                    placeholder='{"app":"HorsePower","schemaVersion":1,...}'
+                                    placeholderTextColor="#64748B"
+                                    multiline
+                                    textAlignVertical="top"
+                                    autoCorrect={false}
+                                    autoCapitalize="none"
+                                />
+
+                                <Pressable
+                                    style={styles.secondaryBtn}
+                                    onPress={() =>
+                                        applyValidation(
+                                            importInput,
+                                            'Pasted JSON',
+                                        )
+                                    }
+                                >
+                                    <Text style={styles.secondaryBtnText}>
+                                        Validate Pasted JSON
+                                    </Text>
+                                </Pressable>
+                            </View>
+                        )}
 
                         {validationError && (
                             <View style={styles.errorBox}>
@@ -273,7 +335,10 @@ export function BackupModal({
                         {validatedSummary && (
                             <View style={styles.previewBox}>
                                 <Text style={styles.previewTitle}>
-                                    Backup Verified — Ready to Restore
+                                    Backup Verified
+                                    {pickedFileName
+                                        ? ` · ${pickedFileName}`
+                                        : ''}
                                 </Text>
                                 <Text style={styles.previewMeta}>
                                     Profile:{' '}
@@ -365,29 +430,40 @@ const styles = StyleSheet.create({
         borderColor: '#334155',
         gap: 10,
     },
+    cardHeaderRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+    },
     sectionTitle: {
         color: '#CBD5E1',
         fontSize: 12,
         fontWeight: '700',
         letterSpacing: 0.8,
     },
+    linkText: {
+        color: '#67C5AF',
+        fontSize: 12,
+        fontWeight: '700',
+    },
     bodyText: {
         color: '#94A3B8',
         fontSize: 13,
         lineHeight: 18,
     },
-    btnRow: {
-        flexDirection: 'row',
-        gap: 8,
+    fileHint: {
+        color: '#64748B',
+        fontSize: 11,
+        fontWeight: '600',
     },
     primaryBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 6,
+        gap: 7,
         backgroundColor: '#67C5AF',
         borderRadius: 10,
-        paddingVertical: 11,
+        paddingVertical: 12,
         paddingHorizontal: 14,
     },
     primaryBtnText: {
@@ -400,9 +476,8 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: '#334155',
         borderRadius: 10,
-        paddingVertical: 11,
-        paddingHorizontal: 14,
-        justifyContent: 'center',
+        paddingVertical: 10,
+        alignItems: 'center',
     },
     secondaryBtnText: {
         color: '#CBD5E1',
@@ -412,16 +487,8 @@ const styles = StyleSheet.create({
     buttonDisabled: {
         opacity: 0.6,
     },
-    rawBox: {
-        backgroundColor: '#0F172A',
-        color: '#94A3B8',
-        borderRadius: 10,
-        borderWidth: 1,
-        borderColor: '#334155',
-        padding: 10,
-        fontSize: 11,
-        maxHeight: 170,
-        fontFamily: 'monospace',
+    pasteBox: {
+        gap: 8,
     },
     importInput: {
         backgroundColor: '#0F172A',
@@ -431,20 +498,20 @@ const styles = StyleSheet.create({
         borderColor: '#334155',
         padding: 10,
         fontSize: 12,
-        minHeight: 110,
-        maxHeight: 180,
+        minHeight: 100,
+        maxHeight: 160,
         fontFamily: 'monospace',
     },
     validateBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 6,
+        gap: 7,
         backgroundColor: '#67C5AF22',
         borderWidth: 1,
         borderColor: '#67C5AF66',
         borderRadius: 10,
-        paddingVertical: 11,
+        paddingVertical: 12,
     },
     validateBtnText: {
         color: '#67C5AF',

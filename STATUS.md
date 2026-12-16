@@ -1,18 +1,26 @@
 # HorsePower — Project Status
 
-**Current Version:** v0.2.0  
+**Current Version:** v0.2.1  
 **Stack:** React Native (Expo / TypeScript), Zustand, React Navigation, `react-native-svg`, SQLite (`expo-sqlite`), Gemini API (BYOK — planned)
 
-## Next Up (v0.2.1 Polish & v0.3.0 — Calorie Lens & Health Connect)
-- [ ] **v0.2.1 Polish:** Native `.json` file export/import (`expo-file-system`, `expo-sharing`, `expo-document-picker`) for plug-and-play backup files
-- [ ] **v0.3.0 — Calorie Lens:** Camera + image downscaling + pre-selection chips + Gemini JSON `responseSchema` + Barcode w/ local `custom_foods` fallback + `meals` table
-- [ ] **v0.3.0 — Step Counter / Android Health Connect:** Optional net calorie balance & distance/conditioning benchmarks
-- [ ] **v0.3.0 — Build & Docs:** BYOK `.env` / SecureStore setup docs and EAS Development Build migration
+## Next Up (v0.3.0 — Calorie Lens & Health Connect)
+- [ ] **Calorie Lens:** Camera + image downscaling + pre-selection chips + Gemini JSON `responseSchema` + Barcode w/ local `custom_foods` fallback + `meals` table
+- [ ] **Step Counter / Android Health Connect:** Optional net calorie balance & distance/conditioning benchmarks
+- [ ] **Build & Docs:** BYOK `.env` / SecureStore setup docs and EAS Development Build migration
 
 ## Roadmap
 - **v0.4.0:** AI Coach (local 14–30 day training/macro context summarizer) + custom mascot mood system, drawn rank badges & Linear B easter egg mode
 
 ## Release History
+
+### v0.2.1 — Audit Hardening, Native `.json` Backups & Modular Refactor
+- [x] Upgraded offline backup UX to native `.json` file export & file-picker import (`expo-file-system`, `expo-sharing`, `expo-document-picker`), hardened `validateBackupJson` (`slug.trim()`, ISO/calendar date checks, value bounds, `targetMuscles` enum), and added post-restore `user_profile` bodyweight sync (`src/components/BackupModal.tsx`, `src/db/backup.ts`)
+- [x] Fixed `BodyRankMap` detail card (restored tier badge, removed duplicate 1RM line) and projected full-body ranked holds (`Dead Hang`) onto anatomical regions via `targetMuscles` (`src/components/BodyRankMap.tsx`, `src/engine/rankEngine.ts`)
+- [x] Added partial-bodyweight biomechanical load factors (`push-up`: `0.65`, `hanging-leg-raise`: `0.35`) with calibrated standards, restricted Body Map scoring to explicitly standardized exercises, and switched `calculateOverallRank` to reuse `precomputedRanks` in a single derived-state pass (`src/engine/rankEngine.ts`, `src/engine/milestoneEngine.ts`, `src/store/useWorkoutStore.ts`)
+- [x] Fixed `planStreak` gap guard so unscheduled `empty` days break after 4 idle days regardless of weekly templates, while explicit `rest` / `cancelled` days stay streak-safe (`src/engine/calendarEngine.ts`)
+- [x] Preserved 2-decimal canonical `kg` precision in repositories and backups to eliminate `0.1 lb` round-trip drift (`src/db/repositories.ts`, `src/db/backup.ts`)
+- [x] Hardened UX edge cases: weekday template collision check with move-to-Flex confirmation (`TemplateEditorModal`), archived leader fallback & Core → Plank jump (`RanksScreen`), stale dock `route.params` cleanup (`FloatingDockBar`), natural rest timer completion vibration (`RestTimerContext`), `lb` sub-zero weight guard & weighted hold `eff.` duration note (`LogScreen`), and real calendar date validation + expanded weigh-in history (`ProfileScreen`)
+- [x] Refactored large screens/modals (`HistoryScreen`, `LogScreen`, `TemplateEditorModal`) into modular components (`DayInspectorCard`, `LogbookFilterBar`, `TemplatesTabView`, `ActiveExerciseCard`, `LogSetFormCard`, `RecentSetsCard`, `TemplateExercisePicker`), cleaned up repo hygiene, and aligned `AGENTS.md`, `package.json`, and `app.json` to `v0.2.1`
 
 ### v0.2.0 — Floating Dock Architecture, Body Map, Calendar & Training Utilities
 - [x] Migrated app state to Zustand (`src/store/useWorkoutStore.ts`) with single-pass derived selectors (`setsByExercise`, `exerciseRanks`, `bodyRegionRanks`, `milestones`) and added an independent background-safe `RestTimerContext` (`targetEndTime` + `AppState` sync)

@@ -235,7 +235,7 @@ async function upsertBodyweightInTx(
     recordedAt: string,
     notes: string | null,
 ): Promise<string> {
-    const roundedKg = Math.round(weightKg * 10) / 10;
+    const roundedKg = Math.round(weightKg * 100) / 100;
     const dateKey = toLocalDateKey(recordedAt);
 
     await db.runAsync(
@@ -269,7 +269,7 @@ export async function getUserProfile(): Promise<UserProfile> {
     return mapProfile(row);
 }
 
-export async function getBodyMetrics(limit = 90): Promise<BodyMetric[]> {
+export async function getBodyMetrics(limit = 1000): Promise<BodyMetric[]> {
     const db = await getDatabase();
     const rows = await db.getAllAsync<BodyMetricRow>(
         `SELECT id, date_key, weight_kg, recorded_at, notes
@@ -380,7 +380,7 @@ export async function updateUserProfile({
     const db = await getDatabase();
     const current = await getUserProfile();
     const now = new Date().toISOString();
-    const roundedKg = Math.round(bodyweightKg * 10) / 10;
+    const roundedKg = Math.round(bodyweightKg * 100) / 100;
 
     await db.withTransactionAsync(async () => {
         await db.runAsync(
@@ -539,9 +539,10 @@ export async function logWorkoutSet({
     const db = await getDatabase();
 
     const exerciseRow = await db.getFirstAsync<{
+        slug: string;
         load_type: LoadType;
         tracking_mode: TrackingMode;
-    }>('SELECT load_type, tracking_mode FROM exercises WHERE id = ?', [
+    }>('SELECT slug, load_type, tracking_mode FROM exercises WHERE id = ?', [
         exerciseId,
     ]);
 
@@ -566,6 +567,7 @@ export async function logWorkoutSet({
             safeReps,
             exerciseRow.load_type,
             snapshotBodyweightKg,
+            exerciseRow.slug,
         );
     const performedAt = new Date().toISOString();
 
@@ -686,6 +688,7 @@ export async function getRecentSets(
                     row.reps,
                     row.exercise_load_type,
                     row.bodyweight_kg,
+                    row.exercise_slug,
                 );
 
         return {
@@ -847,8 +850,8 @@ export async function getAllCalendarOverrides(): Promise<CalendarOverride[]> {
     const db = await getDatabase();
     const rows = await db.getAllAsync<CalendarOverrideRow>(
         `SELECT date_key, override_type, template_id, updated_at
-     FROM calendar_overrides
-     ORDER BY date_key DESC`,
+         FROM calendar_overrides
+         ORDER BY date_key DESC`,
     );
     return rows.map(mapCalendarOverride);
 }
@@ -871,11 +874,11 @@ export async function setCalendarOverride({
 
     await db.runAsync(
         `INSERT INTO calendar_overrides (date_key, override_type, template_id, updated_at)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(date_key) DO UPDATE SET
-       override_type = excluded.override_type,
-       template_id = excluded.template_id,
-       updated_at = excluded.updated_at`,
+         VALUES (?, ?, ?, ?)
+             ON CONFLICT(date_key) DO UPDATE SET
+            override_type = excluded.override_type,
+                                          template_id = excluded.template_id,
+                                          updated_at = excluded.updated_at`,
         [dateKey, overrideType, resolvedTemplateId, now],
     );
 

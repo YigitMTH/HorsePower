@@ -308,6 +308,7 @@ export function calculateCalendarStreaks(
             continue;
         }
 
+        // Today hasn't ended yet — never break on today
         if (back === 0) {
             continue;
         }
@@ -316,11 +317,15 @@ export function calculateCalendarStreaks(
             break;
         }
 
-        if (!maps.hasScheduledWorkouts) {
-            consecutiveIdleDays += 1;
-            if (consecutiveIdleDays > 4) {
-                break;
-            }
+        // Explicit Rest / Canceled days preserve streak without advancing idle gap
+        if (resolved.status === 'rest' || resolved.status === 'cancelled') {
+            continue;
+        }
+
+        // Any unscheduled empty day (including pre-template dates) breaks after 4 idle days
+        consecutiveIdleDays += 1;
+        if (consecutiveIdleDays > 4) {
+            break;
         }
     }
 

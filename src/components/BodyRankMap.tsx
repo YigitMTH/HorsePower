@@ -7,13 +7,16 @@ import {
     BodySide,
 } from '../data/bodySilhouettePaths';
 import { RANK_TIERS } from '../data/rankStandards';
-import { formatDuration, formatWeight } from '../utils/units';
 import { BodyRegion, BodyRegionRankSummary, WeightUnit } from '../types';
+import { formatDuration, formatWeight } from '../utils/units';
 
 interface BodyRankMapProps {
     regions: BodyRegionRankSummary[];
     unit: WeightUnit;
-    onPressTrainRegion: (region: BodyRegion, exerciseSlug: string | null) => void;
+    onPressTrainRegion: (
+        region: BodyRegion,
+        exerciseSlug: string | null,
+    ) => void;
 }
 
 const REGION_RENDER_ORDER: BodyRegion[] = [
@@ -104,7 +107,8 @@ export function BodyRankMap({
                             <Text
                                 style={[
                                     styles.sideButtonText,
-                                    side === 'front' && styles.sideButtonTextActive,
+                                    side === 'front' &&
+                                    styles.sideButtonTextActive,
                                 ]}
                             >
                                 Front
@@ -121,7 +125,8 @@ export function BodyRankMap({
                             <Text
                                 style={[
                                     styles.sideButtonText,
-                                    side === 'back' && styles.sideButtonTextActive,
+                                    side === 'back' &&
+                                    styles.sideButtonTextActive,
                                 ]}
                             >
                                 Back
@@ -150,7 +155,9 @@ export function BodyRankMap({
                                             backgroundColor: '#0F172A',
                                         },
                                     ]}
-                                    onPress={() => handleSelectRegion(item.region)}
+                                    onPress={() =>
+                                        handleSelectRegion(item.region)
+                                    }
                                 >
                                     <View
                                         style={[
@@ -188,7 +195,6 @@ export function BodyRankMap({
                             height={332}
                             viewBox={BODY_SILHOUETTE_VIEWBOX}
                         >
-                            {/* Neutral Body Base */}
                             <G>
                                 {anatomy.basePaths.map((d, idx) => (
                                     <Path
@@ -202,7 +208,6 @@ export function BodyRankMap({
                                 ))}
                             </G>
 
-                            {/* Clickable Rank-Colored Muscle Regions */}
                             {REGION_RENDER_ORDER.map((region) => {
                                 const paths = anatomy.regions[region];
                                 if (!paths || paths.length === 0) return null;
@@ -211,7 +216,9 @@ export function BodyRankMap({
                                 return (
                                     <G
                                         key={region}
-                                        onPress={() => handleSelectRegion(region)}
+                                        onPress={() =>
+                                            handleSelectRegion(region)
+                                        }
                                     >
                                         {paths.map((d, idx) => (
                                             <Path
@@ -228,7 +235,6 @@ export function BodyRankMap({
                                 );
                             })}
 
-                            {/* Anatomical Contour Detail Lines */}
                             <G>
                                 {anatomy.detailLines.map((d, idx) => (
                                     <Path
@@ -261,7 +267,6 @@ export function BodyRankMap({
                     </View>
                 </View>
 
-                {/* Tier Color Legend */}
                 <View style={styles.legendRow}>
                     {RANK_TIERS.map((tier) => (
                         <View key={tier.id} style={styles.legendItem}>
@@ -287,53 +292,67 @@ export function BodyRankMap({
                             </Text>
                             <Text style={styles.detailTitle}>
                                 {activeSummary.exerciseName ??
-                                    'No strength sets logged'}
+                                    'No ranked sets logged'}
                             </Text>
                         </View>
 
                         {activeSummary.rank ? (
-                            (activeSummary.rank.effectiveDurationSeconds ?? 0) > 0 ? (
-                                <Text style={styles.detailStats}>
-                                    Best Hold:{' '}
-                                    <Text style={styles.detailHighlight}>
-                                        {formatDuration(
-                                            activeSummary.rank
-                                                .effectiveDurationSeconds ?? 0,
-                                        )}
-                                    </Text>{' '}
-                                    (Weighted-adjusted)
+                            <View
+                                style={[
+                                    styles.tierPill,
+                                    {
+                                        backgroundColor: `${activeSummary.rank.tier.color}22`,
+                                        borderColor:
+                                        activeSummary.rank.tier.color,
+                                    },
+                                ]}
+                            >
+                                <Text
+                                    style={[
+                                        styles.tierPillText,
+                                        {
+                                            color: activeSummary.rank.tier
+                                                .color,
+                                        },
+                                    ]}
+                                >
+                                    Tier {activeSummary.rank.tier.level} ·{' '}
+                                    {activeSummary.rank.tier.name}
                                 </Text>
-                            ) : (
-                                <Text style={styles.detailStats}>
-                                    Best Est. 1RM:{' '}
-                                    <Text style={styles.detailHighlight}>
-                                        {formatWeight(
-                                            activeSummary.rank.estimated1RmKg,
-                                            unit,
-                                        )}
-                                    </Text>{' '}
-                                    ({activeSummary.rank.bodyweightRatio}x BW)
-                                </Text>
-                            )
+                            </View>
                         ) : (
                             <Text style={styles.unloggedTag}>Unlogged</Text>
                         )}
                     </View>
 
                     {activeSummary.rank ? (
-                        <Text style={styles.detailStats}>
-                            Best Est. 1RM:{' '}
-                            <Text style={styles.detailHighlight}>
-                                {formatWeight(
-                                    activeSummary.rank.estimated1RmKg,
-                                    unit,
-                                )}
-                            </Text>{' '}
-                            ({activeSummary.rank.bodyweightRatio}x BW)
-                        </Text>
+                        (activeSummary.rank.effectiveDurationSeconds ?? 0) >
+                        0 ? (
+                            <Text style={styles.detailStats}>
+                                Best Hold:{' '}
+                                <Text style={styles.detailHighlight}>
+                                    {formatDuration(
+                                        activeSummary.rank
+                                            .effectiveDurationSeconds ?? 0,
+                                    )}
+                                </Text>{' '}
+                                (Weighted-adjusted)
+                            </Text>
+                        ) : (
+                            <Text style={styles.detailStats}>
+                                Best Est. 1RM:{' '}
+                                <Text style={styles.detailHighlight}>
+                                    {formatWeight(
+                                        activeSummary.rank.estimated1RmKg,
+                                        unit,
+                                    )}
+                                </Text>{' '}
+                                ({activeSummary.rank.bodyweightRatio}x BW)
+                            </Text>
+                        )
                     ) : (
                         <Text style={styles.detailStats}>
-                            Log a strength exercise targeting{' '}
+                            Log a ranked exercise targeting{' '}
                             {activeSummary.label.toLowerCase()} to light up this
                             region on your body map.
                         </Text>

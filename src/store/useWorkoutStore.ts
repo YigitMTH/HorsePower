@@ -120,6 +120,7 @@ function buildDerivedState(
         sets: allSets,
         gender: profile.gender,
         fallbackBodyweightKg: profile.bodyweightKg,
+        precomputedRanks: exerciseRanks,
     });
 
     const bodyRegionRanks = calculateBodyRegionRanks(allExercises, exerciseRanks);
@@ -237,7 +238,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
                 getAllExercises(true),
                 getAllWorkoutSets(),
                 getRecentSets(20),
-                getBodyMetrics(90),
+                getBodyMetrics(1000),
                 getAllTemplatesWithExercises(),
                 getAllCalendarOverrides(),
             ]);
@@ -272,7 +273,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
             recordedAt,
             notes,
         });
-        const bodyMetrics = await getBodyMetrics(90);
+        const bodyMetrics = await getBodyMetrics(1000);
 
         const { allExercises, allSets } = get();
         const derived = buildDerivedState(profile, allExercises, allSets);
@@ -287,7 +288,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
 
     deleteBodyMetric: async (id: number) => {
         const profile = await deleteBodyMetricRepo(id);
-        const bodyMetrics = await getBodyMetrics(90);
+        const bodyMetrics = await getBodyMetrics(1000);
 
         const { allExercises, allSets } = get();
         const derived = buildDerivedState(profile, allExercises, allSets);
