@@ -51,3 +51,6 @@ yarn-error.*
 # Local database dumps
 *.db
 *.sqlite
+
+# AI review bundles
+.review/
