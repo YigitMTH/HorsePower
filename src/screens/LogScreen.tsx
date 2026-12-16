@@ -19,6 +19,7 @@ import {
     RecentSetsCard,
 } from '../components/RecentSetsCard';
 import { ScreenShell } from '../components/ScreenShell';
+import { calculateEffectiveLoadKg } from '../engine/rankEngine';
 import { useRestTimerControls } from '../context/RestTimerContext';
 import { WorkoutSetWithExercise } from '../db/repositories';
 import { useDockInset } from '../hooks/useDockInset';
@@ -243,10 +244,19 @@ export function LogScreen({ route }: Props) {
                 : canonicalAbsKg
             : toCanonicalKg(rawDisplayWeight, unit);
 
+        const effectiveLoadKg = isBodyweightPlus
+            ? calculateEffectiveLoadKg(
+                signedWeightKg,
+                selectedExercise.loadType,
+                profile.bodyweightKg,
+                selectedExercise.slug,
+            )
+            : 0;
+
         const isValidWeight = isBodyweightPlus
             ? rawDisplayWeight >= 0 &&
             canonicalAbsKg <= 1500 &&
-            profile.bodyweightKg + signedWeightKg > 0
+            effectiveLoadKg > 0
             : rawDisplayWeight > 0 &&
             signedWeightKg > 0 &&
             signedWeightKg <= 1500;

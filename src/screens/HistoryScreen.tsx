@@ -682,6 +682,7 @@ export function HistoryScreen({ navigation }: Props) {
                                     item.reps,
                                     loadType,
                                     item.bodyweightKg,
+                                    ex?.slug,
                                 ),
                                 unit,
                             )} · @ ${formatWeight(item.bodyweightKg, unit)} BW`;

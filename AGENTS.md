@@ -16,6 +16,7 @@
   - 5 core movement patterns (`rank_slot`) with graduated balance caps and `MAX_SLOT_SCORE = 7.25` Sleipnir headroom.
   - Isometric duration holds (`Plank`, `Dead Hang`) use `DURATION_STANDARDS` for Body Map & Log badges without affecting the 5-pattern Overall Rank.
 - **Offline Backups (`src/db/backup.ts`):** Portable slug-mapped `.json` files (`expo-file-system`, `expo-sharing`, `expo-document-picker`) with strict pre-validation and single-transaction atomic SQLite restore.
+- **Cached 1RM Note (v0.4.0 AI Coach):** Historical pre-`v0.2.1` `push-up` / `hanging-leg-raise` rows in `workout_sets.estimated_1rm_kg` retain legacy 1.0x BW cached values. UI screens compute live via `calculateSet1RM`; if v0.4.0 aggregates directly from SQLite, run a `v6` 1RM backfill migration first.
 
 ## Code Hygiene
 - Keep screen and modal files modular and compact (aim for `< 400` lines per component; extract cards, pickers, and filter bars into `src/components/`).

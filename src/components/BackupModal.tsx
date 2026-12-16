@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
     Alert,
     Modal,
@@ -22,6 +22,7 @@ import {
     validateBackupJson,
 } from '../db/backup';
 import { formatWeight } from '../utils/units';
+import { toLocalDateKey } from '../db/database';
 
 interface BackupModalProps {
     visible: boolean;
@@ -50,6 +51,16 @@ export function BackupModal({
     const [validatedSummary, setValidatedSummary] =
         useState<BackupSummary | null>(null);
     const [restoring, setRestoring] = useState(false);
+    useEffect(() => {
+        if (!visible) {
+            setImportInput('');
+            setPickedFileName(null);
+            setShowPasteFallback(false);
+            setValidationError(null);
+            setValidatedPayload(null);
+            setValidatedSummary(null);
+        }
+    }, [visible]);
 
     const applyValidation = (rawJson: string, sourceLabel?: string) => {
         const result = validateBackupJson(rawJson);
@@ -73,7 +84,7 @@ export function BackupModal({
         try {
             const payload = await exportHorsePowerBackup();
             const json = JSON.stringify(payload, null, 2);
-            const dateStamp = new Date().toISOString().slice(0, 10);
+            const dateStamp = toLocalDateKey();
             const fileName = `horsepower-backup-${dateStamp}.json`;
 
             const file = new File(Paths.cache, fileName);
