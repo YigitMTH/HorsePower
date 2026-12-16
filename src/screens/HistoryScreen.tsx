@@ -5,19 +5,21 @@ import {
     Alert,
     FlatList,
     Pressable,
-    ScrollView,
     StyleSheet,
     Text,
-    TextInput,
     View,
 } from 'react-native';
+import {
+    DayInspectorCard,
+    formatFullDateLabel,
+} from '../components/DayInspectorCard';
+import { LogbookFilterBar, LogScope } from '../components/LogbookFilterBar';
 import { MonthlyCalendar } from '../components/MonthlyCalendar';
 import { ScreenShell } from '../components/ScreenShell';
 import { TemplateEditorModal } from '../components/TemplateEditorModal';
+import { TemplatesTabView } from '../components/TemplatesTabView';
 import { useRestTimerControls } from '../context/RestTimerContext';
 import {
-    ALL_EXERCISE_TAGS,
-    ALL_MUSCLE_GROUPS,
     EXERCISE_TAG_LABELS,
     MUSCLE_GROUP_LABELS,
 } from '../data/rankStandards';
@@ -26,7 +28,6 @@ import {
     buildCalendarLookupMaps,
     buildMonthGrid,
     calculateCalendarStreaks,
-    CalendarDayStatus,
     parseCalendarDateKey,
     ResolvedCalendarDay,
     toCalendarDateKey,
@@ -51,22 +52,7 @@ import {
 } from '../utils/units';
 
 type HistoryMode = 'calendar' | 'templates';
-type LogScope = 'month' | 'all';
 type Props = BottomTabScreenProps<RootTabParamList, 'History'>;
-
-const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-const STATUS_BADGE_META: Record<
-    CalendarDayStatus,
-    { label: string; color: string }
-> = {
-    completed: { label: 'COMPLETED', color: '#67C5AF' },
-    planned: { label: 'PLANNED', color: '#60A5FA' },
-    rest: { label: 'REST DAY', color: '#A78BFA' },
-    missed: { label: 'MISSED', color: '#F43F5E' },
-    cancelled: { label: 'CANCELLED', color: '#94A3B8' },
-    empty: { label: 'OPEN DAY', color: '#64748B' },
-};
 
 function getTodayDayOfWeek(): number {
     return (new Date().getDay() + 6) % 7;
@@ -104,16 +90,6 @@ function formatTimestamp(iso: string): string {
     });
 }
 
-function formatFullDateLabel(dateKey: string): string {
-    const date = parseCalendarDateKey(dateKey);
-    return date.toLocaleDateString(undefined, {
-        weekday: 'short',
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-    });
-}
-
 export function HistoryScreen({ navigation }: Props) {
     const now = new Date();
     const todayKey = toCalendarDateKey(now);
@@ -125,7 +101,6 @@ export function HistoryScreen({ navigation }: Props) {
     const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
     const [swappingDay, setSwappingDay] = useState<boolean>(false);
 
-    // Logbook filter state
     const [logScope, setLogScope] = useState<LogScope>('month');
     const [showFilters, setShowFilters] = useState<boolean>(false);
     const [searchQuery, setSearchQuery] = useState<string>('');
@@ -134,7 +109,6 @@ export function HistoryScreen({ navigation }: Props) {
     );
     const [selectedTags, setSelectedTags] = useState<ExerciseTag[]>([]);
 
-    // Template editor modal state
     const [editorVisible, setEditorVisible] = useState(false);
     const [editingTemplate, setEditingTemplate] =
         useState<WorkoutTemplateWithExercises | null>(null);
@@ -206,6 +180,11 @@ export function HistoryScreen({ navigation }: Props) {
         return `${viewYear}-${m}-`;
     }, [viewYear, viewMonth]);
 
+    const viewedMonthShort = useMemo(() => {
+        const d = new Date(viewYear, viewMonth, 1, 12, 0, 0);
+        return d.toLocaleString(undefined, { month: 'short' });
+    }, [viewYear, viewMonth]);
+
     const activeFilterCount =
         (searchQuery.trim().length > 0 ? 1 : 0) +
         (selectedMuscle !== 'all' ? 1 : 0) +
@@ -237,8 +216,7 @@ export function HistoryScreen({ navigation }: Props) {
             }
 
             if (q.length > 0) {
-                const nameMatch =
-                    ex?.name.toLowerCase().includes(q) ?? false;
+                const nameMatch = ex?.name.toLowerCase().includes(q) ?? false;
                 const muscleMatch = ex
                     ? MUSCLE_GROUP_LABELS[ex.muscleGroup]
                         .toLowerCase()
@@ -500,14 +478,14 @@ export function HistoryScreen({ navigation }: Props) {
         }
     };
 
-    const viewedMonthShort = useMemo(() => {
-        const d = new Date(viewYear, viewMonth, 1, 12, 0, 0);
-        return d.toLocaleString(undefined, { month: 'short' });
-    }, [viewYear, viewMonth]);
+    const scopeTitle = selectedDateKey
+        ? formatFullDateLabel(selectedDateKey)
+        : logScope === 'month'
+            ? `${viewedMonthShort} ${viewYear}`
+            : 'All Time';
 
     const calendarListHeader = (
         <View style={styles.calendarHeaderStack}>
-            {/* Streak & Monthly Stats Strip */}
             <View style={styles.streakRow}>
                 <View style={styles.streakBox}>
                     <View style={styles.streakValRow}>
@@ -546,7 +524,6 @@ export function HistoryScreen({ navigation }: Props) {
                 </View>
             </View>
 
-            {/* Full Monthly Calendar */}
             <MonthlyCalendar
                 year={viewYear}
                 monthIndex={viewMonth}
@@ -559,511 +536,53 @@ export function HistoryScreen({ navigation }: Props) {
                 onSelectDay={handleSelectDay}
             />
 
-            {/* Selected Day Inspector & Inline Schedule Controls */}
             {selectedDay ? (
-                <View style={styles.dayCard}>
-                    <View style={styles.dayCardHeader}>
-                        <View style={{ flex: 1, gap: 4 }}>
-                            <View style={styles.badgeRow}>
-                                <View
-                                    style={[
-                                        styles.statusBadge,
-                                        {
-                                            backgroundColor: `${STATUS_BADGE_META[selectedDay.status].color}22`,
-                                            borderColor:
-                                            STATUS_BADGE_META[
-                                                selectedDay.status
-                                                ].color,
-                                        },
-                                    ]}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.statusBadgeText,
-                                            {
-                                                color: STATUS_BADGE_META[
-                                                    selectedDay.status
-                                                    ].color,
-                                            },
-                                        ]}
-                                    >
-                                        {
-                                            STATUS_BADGE_META[
-                                                selectedDay.status
-                                                ].label
-                                        }
-                                    </Text>
-                                </View>
-
-                                {selectedDay.hasOverride && (
-                                    <View style={styles.overrideTag}>
-                                        <Text style={styles.overrideTagText}>
-                                            CUSTOMIZED
-                                        </Text>
-                                    </View>
-                                )}
-                            </View>
-
-                            <Text style={styles.dayCardDate}>
-                                {formatFullDateLabel(selectedDay.dateKey)}
-                            </Text>
-                            <Text style={styles.dayCardPlanTitle}>
-                                {selectedDay.setCount > 0
-                                    ? selectedDay.effectiveTemplate &&
-                                    !selectedDay.effectiveTemplate.isRestDay
-                                        ? `${selectedDay.effectiveTemplate.name} · ${selectedDay.setCount} ${selectedDay.setCount === 1 ? 'set' : 'sets'}`
-                                        : `${selectedDay.setCount} ${selectedDay.setCount === 1 ? 'set' : 'sets'} logged`
-                                    : selectedDay.status === 'rest'
-                                        ? selectedDay.effectiveTemplate?.name ??
-                                        'Rest & Recovery Day'
-                                        : selectedDay.effectiveTemplate
-                                            ? selectedDay.effectiveTemplate.name
-                                            : 'No session scheduled'}
-                            </Text>
-                        </View>
-
-                        <Pressable
-                            style={styles.closeDayBtn}
-                            onPress={() => {
-                                setSelectedDateKey(null);
-                                setSwappingDay(false);
-                            }}
-                            hitSlop={6}
-                        >
-                            <Ionicons name="close" size={16} color="#94A3B8" />
-                        </Pressable>
-                    </View>
-
-                    {/* Quick Day Override Controls (hidden on days with logged sets) */}
-                    {selectedDay.setCount === 0 && (
-                        <View style={styles.dayActionRow}>
-                            <Pressable
-                                style={[
-                                    styles.dayActionBtn,
-                                    swappingDay && styles.dayActionBtnActive,
-                                ]}
-                                onPress={() => setSwappingDay((v) => !v)}
-                            >
-                                <Ionicons
-                                    name="swap-horizontal"
-                                    size={14}
-                                    color="#67C5AF"
-                                />
-                                <Text style={styles.dayActionText}>
-                                    {selectedDay.effectiveTemplate &&
-                                    !selectedDay.effectiveTemplate.isRestDay
-                                        ? 'Swap Plan'
-                                        : 'Assign Plan'}
-                                </Text>
-                            </Pressable>
-
-                            <Pressable
-                                style={[
-                                    styles.dayActionBtn,
-                                    selectedDay.status === 'rest' &&
-                                    styles.dayActionBtnPurple,
-                                ]}
-                                onPress={() =>
-                                    handleOverrideDay(
-                                        selectedDay.dateKey,
-                                        'rest',
-                                    )
-                                }
-                            >
-                                <Ionicons
-                                    name="moon-outline"
-                                    size={14}
-                                    color="#A78BFA"
-                                />
-                                <Text style={styles.dayActionText}>Rest</Text>
-                            </Pressable>
-
-                            {selectedDay.hasOverride && (
-                                <Pressable
-                                    style={styles.dayActionBtn}
-                                    onPress={() =>
-                                        handleResetOverride(selectedDay.dateKey)
-                                    }
-                                >
-                                    <Ionicons
-                                        name="refresh"
-                                        size={14}
-                                        color="#F59E0B"
-                                    />
-                                    <Text style={styles.dayActionText}>
-                                        Reset
-                                    </Text>
-                                </Pressable>
-                            )}
-                        </View>
-                    )}
-
-                    {/* Inline Swap / Assign Template Drawer */}
-                    {selectedDay.setCount === 0 && swappingDay && (
-                        <View style={styles.swapBox}>
-                            <Text style={styles.swapTitle}>
-                                Pick a plan for this date only:
-                            </Text>
-
-                            {workoutTemplatesOnly.length === 0 ? (
-                                <Text style={styles.swapEmpty}>
-                                    No workout templates yet. Create one below.
-                                </Text>
-                            ) : (
-                                <View style={styles.swapChipWrap}>
-                                    {workoutTemplatesOnly.map((tpl) => {
-                                        const isCurrent =
-                                            selectedDay.effectiveTemplate
-                                                ?.id === tpl.id &&
-                                            selectedDay.status !== 'cancelled';
-                                        return (
-                                            <Pressable
-                                                key={tpl.id}
-                                                style={[
-                                                    styles.swapChip,
-                                                    isCurrent &&
-                                                    styles.swapChipActive,
-                                                ]}
-                                                onPress={() =>
-                                                    handleOverrideDay(
-                                                        selectedDay.dateKey,
-                                                        'template',
-                                                        tpl.id,
-                                                    )
-                                                }
-                                            >
-                                                <Text
-                                                    style={[
-                                                        styles.swapChipText,
-                                                        isCurrent &&
-                                                        styles.swapChipTextActive,
-                                                    ]}
-                                                >
-                                                    {tpl.name}
-                                                </Text>
-                                            </Pressable>
-                                        );
-                                    })}
-                                </View>
-                            )}
-
-                            <Pressable
-                                style={styles.swapNewBtn}
-                                onPress={() => {
-                                    setSwappingDay(false);
-                                    setEditingTemplate(null);
-                                    setEditorVisible(true);
-                                }}
-                            >
-                                <Ionicons
-                                    name="add"
-                                    size={14}
-                                    color="#67C5AF"
-                                />
-                                <Text style={styles.swapNewBtnText}>
-                                    Create New Template
-                                </Text>
-                            </Pressable>
-                        </View>
-                    )}
-
-                    {/* Planned Exercises Preview + Quick Log Buttons */}
-                    {selectedDay.effectiveTemplate &&
-                        !selectedDay.effectiveTemplate.isRestDay &&
-                        selectedDay.status !== 'cancelled' && (
-                            <View style={styles.dayExList}>
-                                <View style={styles.dayExHeader}>
-                                    <Text style={styles.dayExOverline}>
-                                        SCHEDULED EXERCISES
-                                    </Text>
-                                    <Pressable
-                                        onPress={() => {
-                                            setEditingTemplate(
-                                                selectedDay.effectiveTemplate,
-                                            );
-                                            setEditorVisible(true);
-                                        }}
-                                        hitSlop={6}
-                                    >
-                                        <Text style={styles.editPlanLink}>
-                                            Edit template
-                                        </Text>
-                                    </Pressable>
-                                </View>
-
-                                {selectedDay.effectiveTemplate.exercises.map(
-                                    (item, idx) => {
-                                        const ex = exerciseById.get(
-                                            item.exerciseId,
-                                        );
-                                        if (!ex) return null;
-                                        return (
-                                            <View
-                                                key={item.id}
-                                                style={styles.dayExRow}
-                                            >
-                                                <Text
-                                                    style={styles.dayExName}
-                                                    numberOfLines={1}
-                                                >
-                                                    {idx + 1}. {ex.name} ·{' '}
-                                                    <Text
-                                                        style={styles.dayExSpec}
-                                                    >
-                                                        {item.targetSets}×
-                                                        {item.targetReps}
-                                                    </Text>
-                                                </Text>
-
-                                                {!ex.isArchived && (
-                                                    <Pressable
-                                                        style={
-                                                            styles.logMiniBtn
-                                                        }
-                                                        onPress={() =>
-                                                            jumpToExercise(
-                                                                ex.slug,
-                                                            )
-                                                        }
-                                                    >
-                                                        <Text
-                                                            style={
-                                                                styles.logMiniBtnText
-                                                            }
-                                                        >
-                                                            Log →
-                                                        </Text>
-                                                    </Pressable>
-                                                )}
-                                            </View>
-                                        );
-                                    },
-                                )}
-                            </View>
-                        )}
-
-                    {/* Direct Log CTA when day is today and open */}
-                    {selectedDay.isToday &&
-                        (!selectedDay.effectiveTemplate ||
-                            selectedDay.effectiveTemplate.isRestDay) && (
-                            <Pressable
-                                style={styles.quickLogCta}
-                                onPress={() => jumpToExercise()}
-                            >
-                                <Text style={styles.quickLogCtaText}>
-                                    Open Log Tab →
-                                </Text>
-                            </Pressable>
-                        )}
-                </View>
+                <DayInspectorCard
+                    day={selectedDay}
+                    workoutTemplates={workoutTemplatesOnly}
+                    exerciseById={exerciseById}
+                    swapping={swappingDay}
+                    onToggleSwap={() => setSwappingDay((v) => !v)}
+                    onClose={() => {
+                        setSelectedDateKey(null);
+                        setSwappingDay(false);
+                    }}
+                    onOverrideDay={handleOverrideDay}
+                    onResetOverride={handleResetOverride}
+                    onEditTemplate={(tpl) => {
+                        setEditingTemplate(tpl);
+                        setEditorVisible(true);
+                    }}
+                    onCreateTemplate={() => {
+                        setSwappingDay(false);
+                        setEditingTemplate(null);
+                        setEditorVisible(true);
+                    }}
+                    onJumpToExercise={jumpToExercise}
+                />
             ) : (
                 <Text style={styles.calendarHint}>
                     Tap any date above to inspect, swap, or mark a Rest Day.
                 </Text>
             )}
 
-            {/* Embedded Logbook Header + Search & Tag Filter Bar */}
-            <View style={styles.logbookHeaderCard}>
-                <View style={styles.logbookTitleRow}>
-                    <View>
-                        <Text style={styles.logbookOverline}>LOGBOOK</Text>
-                        <Text style={styles.logbookScopeTitle}>
-                            {selectedDateKey
-                                ? formatFullDateLabel(selectedDateKey)
-                                : logScope === 'month'
-                                    ? `${viewedMonthShort} ${viewYear}`
-                                    : 'All Time'}{' '}
-                            ({filteredSets.length})
-                        </Text>
-                    </View>
-
-                    <View style={styles.logbookHeaderActions}>
-                        {!selectedDateKey && (
-                            <View style={styles.scopeToggle}>
-                                <Pressable
-                                    style={[
-                                        styles.scopeBtn,
-                                        logScope === 'month' &&
-                                        styles.scopeBtnActive,
-                                    ]}
-                                    onPress={() => setLogScope('month')}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.scopeBtnText,
-                                            logScope === 'month' &&
-                                            styles.scopeBtnTextActive,
-                                        ]}
-                                    >
-                                        Month
-                                    </Text>
-                                </Pressable>
-
-                                <Pressable
-                                    style={[
-                                        styles.scopeBtn,
-                                        logScope === 'all' &&
-                                        styles.scopeBtnActive,
-                                    ]}
-                                    onPress={() => setLogScope('all')}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.scopeBtnText,
-                                            logScope === 'all' &&
-                                            styles.scopeBtnTextActive,
-                                        ]}
-                                    >
-                                        All
-                                    </Text>
-                                </Pressable>
-                            </View>
-                        )}
-
-                        <Pressable
-                            style={[
-                                styles.filterToggleBtn,
-                                (showFilters || activeFilterCount > 0) &&
-                                styles.filterToggleBtnActive,
-                            ]}
-                            onPress={() => setShowFilters((v) => !v)}
-                        >
-                            <Ionicons
-                                name="options-outline"
-                                size={15}
-                                color={
-                                    showFilters || activeFilterCount > 0
-                                        ? '#67C5AF'
-                                        : '#94A3B8'
-                                }
-                            />
-                            {activeFilterCount > 0 && (
-                                <Text style={styles.filterBadgeNum}>
-                                    {activeFilterCount}
-                                </Text>
-                            )}
-                        </Pressable>
-                    </View>
-                </View>
-
-                {showFilters && (
-                    <View style={styles.filterDrawer}>
-                        <View style={styles.searchRow}>
-                            <Ionicons name="search" size={16} color="#64748B" />
-                            <TextInput
-                                style={styles.searchInput}
-                                value={searchQuery}
-                                onChangeText={setSearchQuery}
-                                placeholder="Filter sets by exercise, muscle, tag..."
-                                placeholderTextColor="#64748B"
-                                autoCorrect={false}
-                            />
-                            {searchQuery.length > 0 && (
-                                <Pressable
-                                    onPress={() => setSearchQuery('')}
-                                    hitSlop={6}
-                                >
-                                    <Ionicons
-                                        name="close-circle"
-                                        size={16}
-                                        color="#64748B"
-                                    />
-                                </Pressable>
-                            )}
-                        </View>
-
-                        <ScrollView
-                            horizontal
-                            showsHorizontalScrollIndicator={false}
-                            contentContainerStyle={styles.filterChipStrip}
-                        >
-                            <Pressable
-                                style={[
-                                    styles.muscleChip,
-                                    selectedMuscle === 'all' &&
-                                    styles.muscleChipActive,
-                                ]}
-                                onPress={() => setSelectedMuscle('all')}
-                            >
-                                <Text
-                                    style={[
-                                        styles.muscleChipText,
-                                        selectedMuscle === 'all' &&
-                                        styles.muscleChipTextActive,
-                                    ]}
-                                >
-                                    All Regions
-                                </Text>
-                            </Pressable>
-
-                            {ALL_MUSCLE_GROUPS.map((group) => {
-                                const active = selectedMuscle === group;
-                                return (
-                                    <Pressable
-                                        key={group}
-                                        style={[
-                                            styles.muscleChip,
-                                            active && styles.muscleChipActive,
-                                        ]}
-                                        onPress={() => setSelectedMuscle(group)}
-                                    >
-                                        <Text
-                                            style={[
-                                                styles.muscleChipText,
-                                                active &&
-                                                styles.muscleChipTextActive,
-                                            ]}
-                                        >
-                                            {MUSCLE_GROUP_LABELS[group]}
-                                        </Text>
-                                    </Pressable>
-                                );
-                            })}
-                        </ScrollView>
-
-                        <ScrollView
-                            horizontal
-                            showsHorizontalScrollIndicator={false}
-                            contentContainerStyle={styles.filterChipStrip}
-                        >
-                            {ALL_EXERCISE_TAGS.map((tag) => {
-                                const active = selectedTags.includes(tag);
-                                return (
-                                    <Pressable
-                                        key={tag}
-                                        style={[
-                                            styles.tagChip,
-                                            active && styles.tagChipActive,
-                                        ]}
-                                        onPress={() => toggleTag(tag)}
-                                    >
-                                        <Text
-                                            style={[
-                                                styles.tagChipText,
-                                                active &&
-                                                styles.tagChipTextActive,
-                                            ]}
-                                        >
-                                            #{EXERCISE_TAG_LABELS[tag]}
-                                        </Text>
-                                    </Pressable>
-                                );
-                            })}
-                        </ScrollView>
-
-                        {activeFilterCount > 0 && (
-                            <Pressable
-                                style={styles.clearFiltersBtn}
-                                onPress={clearLogFilters}
-                            >
-                                <Text style={styles.clearFiltersText}>
-                                    Reset filters
-                                </Text>
-                            </Pressable>
-                        )}
-                    </View>
-                )}
-            </View>
+            <LogbookFilterBar
+                scopeTitle={scopeTitle}
+                count={filteredSets.length}
+                showScopeToggle={!selectedDateKey}
+                logScope={logScope}
+                onChangeScope={setLogScope}
+                showFilters={showFilters}
+                onToggleFilters={() => setShowFilters((v) => !v)}
+                activeFilterCount={activeFilterCount}
+                searchQuery={searchQuery}
+                onChangeSearch={setSearchQuery}
+                selectedMuscle={selectedMuscle}
+                onChangeMuscle={setSelectedMuscle}
+                selectedTags={selectedTags}
+                onToggleTag={toggleTag}
+                onClearFilters={clearLogFilters}
+            />
         </View>
     );
 
@@ -1136,10 +655,10 @@ export function HistoryScreen({ navigation }: Props) {
                             </Text>
                             {activeFilterCount > 0 && (
                                 <Pressable
-                                    style={styles.starterBtn}
+                                    style={styles.resetEmptyBtn}
                                     onPress={clearLogFilters}
                                 >
-                                    <Text style={styles.starterBtnText}>
+                                    <Text style={styles.resetEmptyBtnText}>
                                         Reset Filters
                                     </Text>
                                 </Pressable>
@@ -1208,296 +727,25 @@ export function HistoryScreen({ navigation }: Props) {
                     }}
                 />
             ) : (
-                <ScrollView
-                    contentContainerStyle={[
-                        styles.listContent,
-                        { paddingBottom: contentBottomPadding },
-                    ]}
-                >
-                    <View style={styles.templateActionsRow}>
-                        <Pressable
-                            style={styles.newTemplateBtn}
-                            onPress={() => {
-                                setEditingTemplate(null);
-                                setEditorVisible(true);
-                            }}
-                        >
-                            <Ionicons name="add" size={18} color="#0F172A" />
-                            <Text style={styles.newTemplateBtnText}>
-                                New Template
-                            </Text>
-                        </Pressable>
-                    </View>
-
-                    {templates.length === 0 ? (
-                        <View style={styles.emptyCard}>
-                            <Text style={styles.emptyTitle}>
-                                Build Your Weekly Split
-                            </Text>
-                            <Text style={styles.emptyText}>
-                                Plan Push / Pull / Legs or custom training days
-                                with target rep ranges, rest timers, and Rest
-                                Days.
-                            </Text>
-
-                            <Pressable
-                                style={[
-                                    styles.starterBtn,
-                                    seedingStarter && styles.buttonDisabled,
-                                ]}
-                                onPress={handleSeedStarterSplit}
-                                disabled={seedingStarter}
-                            >
-                                <Ionicons
-                                    name="flash-outline"
-                                    size={16}
-                                    color="#67C5AF"
-                                />
-                                <Text style={styles.starterBtnText}>
-                                    {seedingStarter
-                                        ? 'Creating Starter Split...'
-                                        : 'Load Starter Push / Pull / Legs'}
-                                </Text>
-                            </Pressable>
-                        </View>
-                    ) : (
-                        templates.map((tpl) => {
-                            const isToday =
-                                tpl.dayOfWeek !== null &&
-                                tpl.dayOfWeek === todayDow;
-                            const dayLabel =
-                                tpl.dayOfWeek !== null
-                                    ? DAY_NAMES[tpl.dayOfWeek] ?? 'Flex'
-                                    : 'Flex';
-
-                            return (
-                                <View
-                                    key={tpl.id}
-                                    style={[
-                                        styles.templateCard,
-                                        isToday && styles.templateCardToday,
-                                    ]}
-                                >
-                                    <View style={styles.templateHeader}>
-                                        <View style={{ flex: 1, gap: 4 }}>
-                                            <View style={styles.badgeRow}>
-                                                <View
-                                                    style={[
-                                                        styles.dayBadge,
-                                                        isToday &&
-                                                        styles.dayBadgeToday,
-                                                    ]}
-                                                >
-                                                    <Text
-                                                        style={[
-                                                            styles.dayBadgeText,
-                                                            isToday &&
-                                                            styles.dayBadgeTextToday,
-                                                        ]}
-                                                    >
-                                                        {dayLabel}
-                                                        {isToday
-                                                            ? ' · TODAY'
-                                                            : ''}
-                                                    </Text>
-                                                </View>
-
-                                                {tpl.isRestDay && (
-                                                    <View
-                                                        style={styles.restBadge}
-                                                    >
-                                                        <Text
-                                                            style={
-                                                                styles.restBadgeText
-                                                            }
-                                                        >
-                                                            REST DAY
-                                                        </Text>
-                                                    </View>
-                                                )}
-                                            </View>
-
-                                            <Text style={styles.templateTitle}>
-                                                {tpl.name}
-                                            </Text>
-                                        </View>
-
-                                        <View style={styles.cardActionIcons}>
-                                            <Pressable
-                                                style={styles.iconActionBtn}
-                                                onPress={() => {
-                                                    setEditingTemplate(tpl);
-                                                    setEditorVisible(true);
-                                                }}
-                                                hitSlop={6}
-                                            >
-                                                <Ionicons
-                                                    name="pencil"
-                                                    size={15}
-                                                    color="#CBD5E1"
-                                                />
-                                            </Pressable>
-
-                                            <Pressable
-                                                style={styles.iconActionBtn}
-                                                onPress={() =>
-                                                    confirmDeleteTemplate(tpl)
-                                                }
-                                                hitSlop={6}
-                                            >
-                                                <Ionicons
-                                                    name="trash-outline"
-                                                    size={15}
-                                                    color="#F43F5E"
-                                                />
-                                            </Pressable>
-                                        </View>
-                                    </View>
-
-                                    {tpl.isRestDay ? (
-                                        <Text style={styles.restDayNote}>
-                                            Active recovery, mobility, or full
-                                            rest — no lifting sets scheduled.
-                                        </Text>
-                                    ) : (
-                                        <View style={styles.templateExList}>
-                                            {tpl.exercises.map((item, idx) => {
-                                                const ex = exerciseById.get(
-                                                    item.exerciseId,
-                                                );
-                                                const exName =
-                                                    ex?.name ??
-                                                    `Exercise #${item.exerciseId}`;
-                                                const isArchived =
-                                                    ex?.isArchived ?? false;
-
-                                                return (
-                                                    <View
-                                                        key={item.id}
-                                                        style={
-                                                            styles.templateExRow
-                                                        }
-                                                    >
-                                                        <Pressable
-                                                            style={
-                                                                styles.templateExMain
-                                                            }
-                                                            onPress={() => {
-                                                                if (
-                                                                    ex &&
-                                                                    !isArchived
-                                                                ) {
-                                                                    jumpToExercise(
-                                                                        ex.slug,
-                                                                    );
-                                                                }
-                                                            }}
-                                                        >
-                                                            <Text
-                                                                style={
-                                                                    styles.templateExIndex
-                                                                }
-                                                            >
-                                                                {idx + 1}.
-                                                            </Text>
-                                                            <View
-                                                                style={{
-                                                                    flex: 1,
-                                                                }}
-                                                            >
-                                                                <Text
-                                                                    style={[
-                                                                        styles.templateExName,
-                                                                        isArchived &&
-                                                                        styles.archivedText,
-                                                                    ]}
-                                                                    numberOfLines={
-                                                                        1
-                                                                    }
-                                                                >
-                                                                    {exName}
-                                                                    {isArchived
-                                                                        ? ' (Archived)'
-                                                                        : ''}
-                                                                </Text>
-                                                                <Text
-                                                                    style={
-                                                                        styles.templateExSpec
-                                                                    }
-                                                                >
-                                                                    {
-                                                                        item.targetSets
-                                                                    }{' '}
-                                                                    ×{' '}
-                                                                    {
-                                                                        item.targetReps
-                                                                    }
-                                                                    {item.restSeconds
-                                                                        ? ` · Rest ${item.restSeconds}s`
-                                                                        : ''}
-                                                                </Text>
-                                                            </View>
-                                                        </Pressable>
-
-                                                        <View
-                                                            style={
-                                                                styles.templateExBtns
-                                                            }
-                                                        >
-                                                            {item.restSeconds ? (
-                                                                <Pressable
-                                                                    style={
-                                                                        styles.restMiniBtn
-                                                                    }
-                                                                    onPress={() =>
-                                                                        startTimer(
-                                                                            item.restSeconds ??
-                                                                            90,
-                                                                        )
-                                                                    }
-                                                                    hitSlop={6}
-                                                                >
-                                                                    <Ionicons
-                                                                        name="timer-outline"
-                                                                        size={14}
-                                                                        color="#94A3B8"
-                                                                    />
-                                                                </Pressable>
-                                                            ) : null}
-
-                                                            {ex &&
-                                                            !isArchived ? (
-                                                                <Pressable
-                                                                    style={
-                                                                        styles.logMiniBtn
-                                                                    }
-                                                                    onPress={() =>
-                                                                        jumpToExercise(
-                                                                            ex.slug,
-                                                                        )
-                                                                    }
-                                                                    hitSlop={6}
-                                                                >
-                                                                    <Text
-                                                                        style={
-                                                                            styles.logMiniBtnText
-                                                                        }
-                                                                    >
-                                                                        Log →
-                                                                    </Text>
-                                                                </Pressable>
-                                                            ) : null}
-                                                        </View>
-                                                    </View>
-                                                );
-                                            })}
-                                        </View>
-                                    )}
-                                </View>
-                            );
-                        })
-                    )}
-                </ScrollView>
+                <TemplatesTabView
+                    templates={templates}
+                    exerciseById={exerciseById}
+                    todayDow={todayDow}
+                    seedingStarter={seedingStarter}
+                    contentBottomPadding={contentBottomPadding}
+                    onNewTemplate={() => {
+                        setEditingTemplate(null);
+                        setEditorVisible(true);
+                    }}
+                    onEditTemplate={(tpl) => {
+                        setEditingTemplate(tpl);
+                        setEditorVisible(true);
+                    }}
+                    onDeleteTemplate={confirmDeleteTemplate}
+                    onSeedStarterSplit={handleSeedStarterSplit}
+                    onJumpToExercise={(slug) => jumpToExercise(slug)}
+                    onStartTimer={startTimer}
+                />
             )}
 
             <TemplateEditorModal
@@ -1598,345 +846,6 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         paddingVertical: 2,
     },
-    dayCard: {
-        backgroundColor: '#1E293B',
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: '#67C5AF66',
-        padding: 14,
-        gap: 10,
-    },
-    dayCardHeader: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        justifyContent: 'space-between',
-        gap: 8,
-    },
-    statusBadge: {
-        borderRadius: 7,
-        borderWidth: 1,
-        paddingHorizontal: 8,
-        paddingVertical: 2,
-    },
-    statusBadgeText: {
-        fontSize: 10,
-        fontWeight: '800',
-        letterSpacing: 0.6,
-    },
-    overrideTag: {
-        backgroundColor: '#F59E0B22',
-        borderWidth: 1,
-        borderColor: '#F59E0B66',
-        borderRadius: 7,
-        paddingHorizontal: 7,
-        paddingVertical: 2,
-    },
-    overrideTagText: {
-        color: '#F59E0B',
-        fontSize: 9,
-        fontWeight: '800',
-        letterSpacing: 0.6,
-    },
-    dayCardDate: {
-        color: '#94A3B8',
-        fontSize: 12,
-        fontWeight: '600',
-    },
-    dayCardPlanTitle: {
-        color: '#F8FAFC',
-        fontSize: 16,
-        fontWeight: '800',
-    },
-    closeDayBtn: {
-        width: 28,
-        height: 28,
-        borderRadius: 8,
-        backgroundColor: '#0F172A',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    dayActionRow: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 6,
-    },
-    dayActionBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        backgroundColor: '#0F172A',
-        borderWidth: 1,
-        borderColor: '#334155',
-        borderRadius: 9,
-        paddingHorizontal: 10,
-        paddingVertical: 7,
-    },
-    dayActionBtnActive: {
-        borderColor: '#67C5AF',
-        backgroundColor: '#67C5AF1A',
-    },
-    dayActionBtnPurple: {
-        borderColor: '#A78BFA',
-        backgroundColor: '#A78BFA1A',
-    },
-    dayActionText: {
-        color: '#E2E8F0',
-        fontSize: 12,
-        fontWeight: '700',
-    },
-    swapBox: {
-        backgroundColor: '#0F172A',
-        borderRadius: 10,
-        borderWidth: 1,
-        borderColor: '#334155',
-        padding: 10,
-        gap: 8,
-    },
-    swapTitle: {
-        color: '#94A3B8',
-        fontSize: 11,
-        fontWeight: '700',
-    },
-    swapEmpty: {
-        color: '#64748B',
-        fontSize: 12,
-    },
-    swapChipWrap: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 6,
-    },
-    swapChip: {
-        backgroundColor: '#1E293B',
-        borderWidth: 1,
-        borderColor: '#334155',
-        borderRadius: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-    },
-    swapChipActive: {
-        borderColor: '#67C5AF',
-        backgroundColor: '#67C5AF22',
-    },
-    swapChipText: {
-        color: '#CBD5E1',
-        fontSize: 12,
-        fontWeight: '700',
-    },
-    swapChipTextActive: {
-        color: '#67C5AF',
-    },
-    swapNewBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        alignSelf: 'flex-start',
-        gap: 4,
-        paddingTop: 2,
-    },
-    swapNewBtnText: {
-        color: '#67C5AF',
-        fontSize: 12,
-        fontWeight: '800',
-    },
-    dayExList: {
-        borderTopWidth: 1,
-        borderTopColor: '#334155',
-        paddingTop: 8,
-        gap: 7,
-    },
-    dayExHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-    },
-    dayExOverline: {
-        color: '#64748B',
-        fontSize: 10,
-        fontWeight: '700',
-        letterSpacing: 0.7,
-    },
-    editPlanLink: {
-        color: '#67C5AF',
-        fontSize: 11,
-        fontWeight: '700',
-    },
-    dayExRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 8,
-    },
-    dayExName: {
-        flex: 1,
-        color: '#F8FAFC',
-        fontSize: 13,
-        fontWeight: '700',
-    },
-    dayExSpec: {
-        color: '#94A3B8',
-        fontWeight: '600',
-    },
-    quickLogCta: {
-        backgroundColor: '#67C5AF22',
-        borderWidth: 1,
-        borderColor: '#67C5AF66',
-        borderRadius: 10,
-        paddingVertical: 9,
-        alignItems: 'center',
-    },
-    quickLogCtaText: {
-        color: '#67C5AF',
-        fontSize: 13,
-        fontWeight: '800',
-    },
-    logbookHeaderCard: {
-        backgroundColor: '#1E293B',
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: '#334155',
-        padding: 12,
-        gap: 10,
-    },
-    logbookTitleRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 8,
-    },
-    logbookOverline: {
-        color: '#67C5AF',
-        fontSize: 10,
-        fontWeight: '700',
-        letterSpacing: 0.8,
-    },
-    logbookScopeTitle: {
-        color: '#F8FAFC',
-        fontSize: 15,
-        fontWeight: '800',
-        marginTop: 1,
-    },
-    logbookHeaderActions: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-    },
-    scopeToggle: {
-        flexDirection: 'row',
-        backgroundColor: '#0F172A',
-        borderRadius: 9,
-        borderWidth: 1,
-        borderColor: '#334155',
-        padding: 2,
-    },
-    scopeBtn: {
-        paddingHorizontal: 9,
-        paddingVertical: 5,
-        borderRadius: 7,
-    },
-    scopeBtnActive: {
-        backgroundColor: '#67C5AF22',
-    },
-    scopeBtnText: {
-        color: '#94A3B8',
-        fontSize: 11,
-        fontWeight: '700',
-    },
-    scopeBtnTextActive: {
-        color: '#67C5AF',
-    },
-    filterToggleBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-        backgroundColor: '#0F172A',
-        borderWidth: 1,
-        borderColor: '#334155',
-        borderRadius: 9,
-        paddingHorizontal: 9,
-        paddingVertical: 7,
-    },
-    filterToggleBtnActive: {
-        borderColor: '#67C5AF66',
-        backgroundColor: '#67C5AF1A',
-    },
-    filterBadgeNum: {
-        color: '#67C5AF',
-        fontSize: 11,
-        fontWeight: '800',
-    },
-    filterDrawer: {
-        gap: 8,
-        paddingTop: 6,
-        borderTopWidth: 1,
-        borderTopColor: '#334155',
-    },
-    searchRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#0F172A',
-        borderRadius: 10,
-        borderWidth: 1,
-        borderColor: '#334155',
-        paddingHorizontal: 10,
-        gap: 8,
-    },
-    searchInput: {
-        flex: 1,
-        color: '#F8FAFC',
-        fontSize: 13,
-        paddingVertical: 8,
-    },
-    filterChipStrip: {
-        gap: 6,
-    },
-    muscleChip: {
-        backgroundColor: '#0F172A',
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: '#334155',
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-    },
-    muscleChipActive: {
-        backgroundColor: '#67C5AF22',
-        borderColor: '#67C5AF',
-    },
-    muscleChipText: {
-        color: '#CBD5E1',
-        fontSize: 11,
-        fontWeight: '700',
-    },
-    muscleChipTextActive: {
-        color: '#67C5AF',
-    },
-    tagChip: {
-        backgroundColor: '#0F172A',
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: '#334155',
-        paddingHorizontal: 9,
-        paddingVertical: 4,
-    },
-    tagChipActive: {
-        backgroundColor: '#60A5FA22',
-        borderColor: '#60A5FA',
-    },
-    tagChipText: {
-        color: '#94A3B8',
-        fontSize: 11,
-        fontWeight: '700',
-    },
-    tagChipTextActive: {
-        color: '#60A5FA',
-    },
-    clearFiltersBtn: {
-        alignSelf: 'flex-end',
-    },
-    clearFiltersText: {
-        color: '#67C5AF',
-        fontSize: 11,
-        fontWeight: '700',
-    },
     setCard: {
         backgroundColor: '#1E293B',
         borderRadius: 14,
@@ -1998,187 +907,17 @@ const styles = StyleSheet.create({
         fontSize: 13,
         lineHeight: 19,
     },
-    templateActionsRow: {
-        flexDirection: 'row',
-        justifyContent: 'flex-end',
-    },
-    newTemplateBtn: {
-        flexDirection: 'row',
+    resetEmptyBtn: {
         alignItems: 'center',
-        gap: 5,
-        backgroundColor: '#67C5AF',
-        borderRadius: 10,
-        paddingHorizontal: 14,
-        paddingVertical: 9,
-    },
-    newTemplateBtnText: {
-        color: '#0F172A',
-        fontSize: 13,
-        fontWeight: '800',
-    },
-    starterBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
         backgroundColor: '#67C5AF22',
         borderWidth: 1,
         borderColor: '#67C5AF66',
         borderRadius: 10,
-        paddingVertical: 11,
-        marginTop: 2,
+        paddingVertical: 10,
     },
-    starterBtnText: {
+    resetEmptyBtnText: {
         color: '#67C5AF',
         fontSize: 13,
-        fontWeight: '800',
-    },
-    buttonDisabled: {
-        opacity: 0.6,
-    },
-    templateCard: {
-        backgroundColor: '#1E293B',
-        borderRadius: 14,
-        padding: 14,
-        borderWidth: 1,
-        borderColor: '#334155',
-        gap: 10,
-    },
-    templateCardToday: {
-        borderColor: '#67C5AF',
-    },
-    templateHeader: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        justifyContent: 'space-between',
-        gap: 10,
-    },
-    badgeRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-    },
-    dayBadge: {
-        backgroundColor: '#0F172A',
-        borderRadius: 7,
-        borderWidth: 1,
-        borderColor: '#334155',
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-    },
-    dayBadgeToday: {
-        backgroundColor: '#67C5AF22',
-        borderColor: '#67C5AF',
-    },
-    dayBadgeText: {
-        color: '#94A3B8',
-        fontSize: 10,
-        fontWeight: '800',
-        letterSpacing: 0.6,
-    },
-    dayBadgeTextToday: {
-        color: '#67C5AF',
-    },
-    restBadge: {
-        backgroundColor: '#60A5FA1A',
-        borderRadius: 7,
-        borderWidth: 1,
-        borderColor: '#60A5FA66',
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-    },
-    restBadgeText: {
-        color: '#60A5FA',
-        fontSize: 10,
-        fontWeight: '800',
-        letterSpacing: 0.6,
-    },
-    templateTitle: {
-        color: '#F8FAFC',
-        fontSize: 17,
-        fontWeight: '800',
-    },
-    cardActionIcons: {
-        flexDirection: 'row',
-        gap: 6,
-    },
-    iconActionBtn: {
-        width: 32,
-        height: 32,
-        borderRadius: 9,
-        backgroundColor: '#0F172A',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    restDayNote: {
-        color: '#94A3B8',
-        fontSize: 13,
-        lineHeight: 18,
-    },
-    templateExList: {
-        borderTopWidth: 1,
-        borderTopColor: '#334155',
-        paddingTop: 6,
-        gap: 6,
-    },
-    templateExRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingVertical: 6,
-        gap: 8,
-    },
-    templateExMain: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-    },
-    templateExIndex: {
-        color: '#67C5AF',
-        fontSize: 12,
-        fontWeight: '800',
-        width: 18,
-    },
-    templateExName: {
-        color: '#F8FAFC',
-        fontSize: 14,
-        fontWeight: '700',
-    },
-    archivedText: {
-        color: '#64748B',
-    },
-    templateExSpec: {
-        color: '#94A3B8',
-        fontSize: 12,
-        marginTop: 1,
-    },
-    templateExBtns: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-    },
-    restMiniBtn: {
-        width: 30,
-        height: 28,
-        borderRadius: 8,
-        backgroundColor: '#0F172A',
-        borderWidth: 1,
-        borderColor: '#334155',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    logMiniBtn: {
-        backgroundColor: '#67C5AF22',
-        borderWidth: 1,
-        borderColor: '#67C5AF66',
-        borderRadius: 8,
-        paddingHorizontal: 9,
-        paddingVertical: 5,
-    },
-    logMiniBtnText: {
-        color: '#67C5AF',
-        fontSize: 11,
         fontWeight: '800',
     },
 });
