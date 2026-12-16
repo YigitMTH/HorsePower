@@ -39,12 +39,17 @@ export function RestTimerProvider({ children }: { children: React.ReactNode }) {
             return;
         }
 
-        const diffSeconds = Math.ceil((endTime - Date.now()) / 1000);
+        const remainingMs = endTime - Date.now();
+        const diffSeconds = Math.ceil(remainingMs / 1000);
+
         if (diffSeconds <= 0) {
             targetEndTimeRef.current = null;
             setTargetEndTime(null);
+            setTotalSeconds(0);
             setRemainingSeconds(0);
-            Vibration.vibrate([0, 250, 120, 250]);
+            if (remainingMs > -5000) {
+                Vibration.vibrate([0, 250, 120, 250]);
+            }
             return;
         }
 
